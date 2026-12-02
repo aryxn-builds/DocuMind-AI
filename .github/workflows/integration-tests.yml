@@ -77,6 +77,12 @@ jobs:
         id: image_smoke
         run: |
           docker run --rm --network none "$CANDIDATE_IMAGE" id -u | grep -x 10001
+          docker run -d --rm --name documind-ci-startup --network host -e PORT=18000 "$CANDIDATE_IMAGE" >/dev/null
+          trap 'docker stop --time 5 documind-ci-startup >/dev/null 2>&1 || true' EXIT
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/health >/dev/null
+          curl -fsS http://127.0.0.1:18000/ready >/dev/null
+          docker stop --time 5 documind-ci-startup >/dev/null
+          trap - EXIT
           docker run --rm --network none "$CANDIDATE_IMAGE" pip check
           docker run --rm -i --network none "$CANDIDATE_IMAGE" python - <<'PY' | tee "$RUNNER_TEMP/documind-evidence/runtime.txt"
           from io import BytesIO
@@ -195,6 +201,7 @@ jobs:
                  installed: .InstalledVersion, fixed: .FixedVersion}]
             }' "$RUNNER_TEMP/documind-scan-raw.json" > "$RUNNER_TEMP/documind-evidence/scan.json"
           jq -e '.secret_findings == 0 and
+            all(.configuration_findings[]; .severity != "CRITICAL" and .severity != "HIGH") and
             all(.vulnerabilities[]; .severity != "CRITICAL" and .severity != "HIGH")' \
             "$RUNNER_TEMP/documind-evidence/scan.json" >/dev/null
 

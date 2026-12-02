@@ -2,9 +2,11 @@
 
 import logging
 import time
+from contextvars import ContextVar
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
+request_id_context: ContextVar[str] = ContextVar("request_id", default="-")
 
 
 class RequestTiming:
@@ -36,9 +38,11 @@ class RequestTiming:
                     first_content_ms = round((time.perf_counter() - started) * 1000, 2)
             await send(message)
 
+        token = request_id_context.set(request_id)
         try:
             await self.app(scope, receive, measured_send)
         finally:
+            request_id_context.reset(token)
             route = getattr(scope.get("route"), "path", "unmatched")
             logger.info(
                 "http.request request_id=%s route=%s status=%s elapsed_ms=%.2f ttft_ms=%s",

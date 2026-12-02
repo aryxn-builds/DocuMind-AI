@@ -298,6 +298,23 @@ def inspect_tenants(fixture, status, alice, bob, bob_token, document, submit):
     assert search(bob, bob_document) and fixture.embeddings == before + 2
     with fixture.conn() as conn:
         conn.execute("UPDATE resource_windows SET window_start = 0 WHERE resource_key LIKE 'http:search:%'")
+    # A ready owned document and a fresh query would require an embedding if admission were bypassed.
+    admitted = {"query": "Synthetic quota warm-up", "document_id": document, "page_numbers": [2]}
+    denied = {"query": "Synthetic uncached rejection", "document_id": document, "page_numbers": [2]}
+    expect(alice.post("/api/v1/search", json=admitted), 200, "search quota warm-up")
+    before = fixture.embeddings, fixture.chat_fixture_calls
+    limited = expect(alice.post("/api/v1/search", json=denied), 429, "search quota rejection")
+    assert int(limited.headers["Retry-After"]) > 0
+    assert (fixture.embeddings, fixture.chat_fixture_calls) == before
+    fixture.ledger_fails = True
+    try:
+        expect(alice.post("/api/v1/search", json=denied), 503, "owned search ledger failure")
+        expect(alice.post(messages, json={"query": denied["query"]}), 503, "owned chat ledger failure")
+        assert (fixture.embeddings, fixture.chat_fixture_calls) == before
+    finally:
+        fixture.ledger_fails = False
+    print(json.dumps({"passed": ["owned search HTTP 429", "owned search/chat HTTP 503",
+                                 "zero embedding/chat calls after admission rejection"]}), flush=True)
     print(json.dumps({"passed": ["issued JWT", "signed GET", "Data API RLS", "conversation ownership",
                                 "SSE and citations", "tenant cache and page filters",
                                 "Qdrant schema and indexes"]}), flush=True)
@@ -326,7 +343,7 @@ def main():
             budget = dict(requests_per_minute=100, requests_per_day=1000,
                           tokens_per_minute=1_000_000, tokens_per_day=10_000_000)
             env = system_env() | {
-                "PYTHONPATH": str(APP_DIR), "SUPABASE_URL": base, "SUPABASE_JWT_ISSUER": issuer,
+                "PYTHONPATH": "/app", "SUPABASE_URL": base, "SUPABASE_JWT_ISSUER": issuer,
                 "SUPABASE_SERVICE_ROLE_KEY": status["SERVICE_ROLE_KEY"], "QDRANT_URL": base,
                 "GEMINI_API_KEY": "synthetic-only", "GOOGLE_GEMINI_BASE_URL": base,
                 "DEFAULT_LLM_PROVIDER": "gemini", "INGESTION_LEASE_SECONDS": "15",
@@ -363,6 +380,7 @@ def main():
                             return False
 
                     until(ready)
+                    expect(transport.get(url + "/health"), 200, "candidate API health")
                     identity = "/api/v1/me"
                     assert expect(alice.get(identity), 200, "verified JWT").json()["id"] == alice_id
                     expect(alice.get(identity, headers={"Authorization": "Bearer invalid"}), 401, "invalid JWT")

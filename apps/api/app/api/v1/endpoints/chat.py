@@ -8,12 +8,12 @@ from threading import BoundedSemaphore
 
 import anyio
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from postgrest.exceptions import APIError
 
 from app.core.backend_io import blocking_io
-from app.core.chat_diagnostics import chat_stage, correlation_id, request_correlation
+from app.core.chat_diagnostics import chat_stage
 from app.core.security import get_current_user
 from app.repositories import citation_repository, conversation_repository, document_repository, message_repository
 from app.schemas.chat import (
@@ -42,18 +42,14 @@ def require_owned_document(document_id: uuid.UUID, user_id: str) -> None:
         raise HTTPException(404, "Document not found")
 
 
-async def stream_slot(user_id: str = Depends(get_current_user), *, request: Request = None):
+async def stream_slot(user_id: str = Depends(get_current_user)):
     if not _streams.acquire(blocking=False):
         raise HTTPException(429, "Chat is busy. Try again shortly.", headers={"Retry-After": "2"})
     lease = None
     try:
-        token = correlation_id.set(request_correlation(request) if request is not None else "-")
-        try:
-            with chat_stage("quota_reservation"):
-                await blocking_io(admit_request, "chat", user_id)
-                lease = await blocking_io(acquire_stream, user_id)
-        finally:
-            correlation_id.reset(token)
+        with chat_stage("quota_reservation"):
+            await blocking_io(admit_request, "chat", user_id)
+            lease = await blocking_io(acquire_stream, user_id)
         yield
     finally:
         _streams.release()
@@ -143,31 +139,24 @@ def semantic_search(
 async def send_message_stream(
     conversation_id: uuid.UUID,
     request: RagRequest,
-    http_request: Request,
     user_id: str = Depends(get_current_user),
     _slot: None = Depends(stream_slot)
 ):
     t_start = time.perf_counter()
-    trace_id = request_correlation(http_request)
-    token = correlation_id.set(trace_id)
-    try:
-        with chat_stage("document_scope"):
-            convo = await blocking_io(conversation_repository.get_conversation_by_id, conversation_id, user_id)
-            if not convo:
-                raise HTTPException(status_code=404, detail="Conversation not found")
-            if convo.get("document_id"):
-                document_id = uuid.UUID(convo["document_id"])
-                if request.document_id is not None and request.document_id != document_id:
-                    raise HTTPException(404, "Document not found")
-                request = request.model_copy(update={"document_id": document_id})
-            elif request.document_id is not None:
-                await blocking_io(require_owned_document, request.document_id, user_id)
-    finally:
-        correlation_id.reset(token)
+    with chat_stage("document_scope"):
+        convo = await blocking_io(conversation_repository.get_conversation_by_id, conversation_id, user_id)
+        if not convo:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if convo.get("document_id"):
+            document_id = uuid.UUID(convo["document_id"])
+            if request.document_id is not None and request.document_id != document_id:
+                raise HTTPException(404, "Document not found")
+            request = request.model_copy(update={"document_id": document_id})
+        elif request.document_id is not None:
+            await blocking_io(require_owned_document, request.document_id, user_id)
 
     async def generate_sse():
         first_sse = True
-        token = correlation_id.set(trace_id)
         try:
             async with asyncio.timeout(settings.chat_deadline_seconds + 35):
                 async with aclosing(rag_service.stream_chat(user_id, conversation_id, request, convo)) as items:
@@ -196,8 +185,6 @@ async def send_message_stream(
             logger.warning("chat.stream_failed error_type=%s", type(e).__name__)
             error_data = json.dumps({"error": "Generation failed. Please try again."})
             yield f"data: {error_data}\n\n"
-        finally:
-            correlation_id.reset(token)
 
     return StreamingResponse(
         generate_sse(),

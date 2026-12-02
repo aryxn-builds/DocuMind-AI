@@ -57,9 +57,9 @@ def until(check, deadline=35):
 
 
 @contextmanager
-def process(command, cwd, env):
+def process(command, cwd, env, *, stderr=subprocess.DEVNULL):
     with subprocess.Popen(
-        command, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        command, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=stderr
     ) as child:
         try:
             yield child

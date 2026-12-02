@@ -45,6 +45,7 @@ class LiveFixture(Fixture):
     def __init__(self, transport, status):
         super().__init__(54322, DaemonVectors(QDRANT))
         self.transport = transport
+        self.chat_fixture_calls = 0
         self.dsn = status["DB_URL"]
         db = conninfo_to_dict(self.dsn)
         assert db["host"] in ("localhost", "127.0.0.1") and db["port"] == "54322"
@@ -75,6 +76,8 @@ class LiveFixture(Fixture):
                     # Chat supplies systemInstruction; ingestion's optional summaries do not.
                     # Keep the recovery fixture at one indexed text chunk per physical page.
                     has_chat_instructions = bool(json.loads(raw).get("systemInstruction"))
+                    if has_chat_instructions:
+                        fixture.chat_fixture_calls += 1
                     answer = "Synthetic page evidence [Source: 1]." if has_chat_instructions else ""
                     chunk = {"candidates": [{"content": {"role": "model", "parts": [
                         {"text": answer},
@@ -222,7 +225,11 @@ def inspect_tenants(fixture, status, alice, bob, bob_token, document, submit):
         expect(response, 200, "owner stream")
         assert response.headers["content-type"].startswith("text/event-stream")
         events = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
-    assert events and events[-1] == "[DONE]", "SSE completion"
+    assert events and events[-1] == "[DONE]", (
+        "SSE completion", len(events),
+        sum("error" in json.loads(event) for event in events if event != "[DONE]"),
+        fixture.chat_fixture_calls,
+    )
     assert any(json.loads(event).get("citations") for event in events[:-1]), "SSE persisted citation"
     citation = fixture.statement(
         "SELECT c.id FROM citations c JOIN messages m ON c.message_id=m.id WHERE m.conversation_id=%s LIMIT 1",
@@ -299,7 +306,9 @@ def main():
                 command = [sys.executable, "-m", "uvicorn", "app.main:app",
                            "--host", "127.0.0.1", "--port", str(port), "--no-access-log"]
                 url = f"http://127.0.0.1:{port}"
-                with process(command, directory, env), httpx.Client(
+                with (Path(directory) / "api-diagnostics.log").open("w+") as api_log, process(
+                    command, directory, env, stderr=api_log,
+                ), httpx.Client(
                     base_url=url, headers={"Authorization": f"Bearer {alice_token}"},
                     timeout=55, trust_env=False,
                 ) as alice, httpx.Client(
@@ -316,10 +325,22 @@ def main():
                     identity = "/api/v1/me"
                     assert expect(alice.get(identity), 200, "verified JWT").json()["id"] == alice_id
                     expect(alice.get(identity, headers={"Authorization": "Bearer invalid"}), 401, "invalid JWT")
-                    run_cases(fixture, base, directory, client=alice, worker_env=env,
-                              inspect_ready=lambda doc, submit: inspect_tenants(
-                                  fixture, status, alice, bob, bob_token, doc, submit,
-                              ))
+                    try:
+                        run_cases(fixture, base, directory, client=alice, worker_env=env,
+                                  inspect_ready=lambda doc, submit: inspect_tenants(
+                                      fixture, status, alice, bob, bob_token, doc, submit,
+                                  ))
+                    except Exception:
+                        api_log.seek(0)
+                        # Only allowlisted event names, provider names, and exception classes.
+                        markers = re.findall(
+                            r"\b(?:rag\.generation_failed|chat\.stream_failed|rag\.request_rejected|"
+                            r"search\.failed|chat\.provider_failed provider=(?:gemini|groq)) "
+                            r"error_type=[A-Za-z][A-Za-z0-9_]*\b",
+                            api_log.read(),
+                        )
+                        print(json.dumps({"api_error_types": markers[-12:]}), flush=True)
+                        raise
             finally:
                 fixture.resume.set()
                 server.shutdown()

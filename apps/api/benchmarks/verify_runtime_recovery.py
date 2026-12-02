@@ -485,7 +485,7 @@ def run_cases(fixture, base, cwd, selected=None, *, client=None, worker_env=None
                 raise
             recovery = round(time.monotonic() - crash, 3)
             assert final[:3] == ("ready", "completed", 2) and final[3] != abandoned
-            assert final[5] == expected_pages
+            assert final[5] == expected_pages, (boundary, final[5], expected_pages)
             if boundary == "during_indexing":
                 assert pre_crash == 100 < final[5]
                 search = client.post(

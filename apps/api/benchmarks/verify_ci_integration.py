@@ -72,8 +72,12 @@ class LiveFixture(Fixture):
                         return self.reply({"embeddings": [vector] * len(json.loads(raw)["requests"])})
                     return self.reply({"embedding": vector})
                 if path.endswith(":streamGenerateContent"):
+                    # Chat supplies systemInstruction; ingestion's optional summaries do not.
+                    # Keep the recovery fixture at one indexed text chunk per physical page.
+                    has_chat_instructions = bool(json.loads(raw).get("systemInstruction"))
+                    answer = "Synthetic page evidence [Source: 1]." if has_chat_instructions else ""
                     chunk = {"candidates": [{"content": {"role": "model", "parts": [
-                        {"text": "Synthetic page evidence [Source: 1]."},
+                        {"text": answer},
                     ]}, "finishReason": "STOP"}]}
                     return self.reply(f"data: {json.dumps(chunk)}\n\n".encode(), mime="text/event-stream")
                 if path.startswith(("/v1/", "/v1beta/")):

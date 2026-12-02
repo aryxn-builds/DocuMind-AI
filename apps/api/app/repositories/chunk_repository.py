@@ -61,29 +61,21 @@ def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
     if not chunk_ids:
         return []
     
-    try:
-        res = _client().table(TABLE).select("*").in_("id", chunk_ids).eq("user_id", user_id).execute()
-        return res.data
-    except Exception as e:
-        logger.error(f"Failed to fetch chunks: {e}")
-        return []
+    return _client().table(TABLE).select("*").in_("id", chunk_ids).eq("user_id", user_id).execute().data
+
 
 def get_document_summary(document_id: str, user_id: str) -> dict | None:
     """
     Fetches the hierarchical document summary chunk if it exists.
     """
-    try:
-        client = _client()
-        doc = (client.table("documents").select("ingestion_generation").eq("id", document_id)
-               .eq("user_id", user_id).eq("status", "ready").limit(1).execute().data)
-        if not doc:
-            return None
-        query = (client.table(TABLE).select("*").eq("document_id", document_id)
-                 .eq("user_id", user_id).eq("chunk_type", "document_summary"))
-        generation = doc[0]["ingestion_generation"]
-        query = query.eq("ingestion_generation", generation) if generation else query.is_("ingestion_generation", "null")
-        res = query.limit(1).execute()
-        return res.data[0] if res.data else None
-    except Exception as e:
-        logger.error(f"Failed to fetch document summary: {e}")
+    client = _client()
+    doc = (client.table("documents").select("ingestion_generation").eq("id", document_id)
+           .eq("user_id", user_id).eq("status", "ready").limit(1).execute().data)
+    if not doc:
         return None
+    query = (client.table(TABLE).select("*").eq("document_id", document_id)
+             .eq("user_id", user_id).eq("chunk_type", "document_summary"))
+    generation = doc[0]["ingestion_generation"]
+    query = query.eq("ingestion_generation", generation) if generation else query.is_("ingestion_generation", "null")
+    res = query.limit(1).execute()
+    return res.data[0] if res.data else None

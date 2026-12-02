@@ -55,21 +55,61 @@ jobs:
       - name: Build deployment Dockerfile
         id: build
         run: |
-          docker pull python:3.12-slim > "$RUNNER_TEMP/documind-base.log" 2>&1 \
+          base_image=$(awk '$1 == "FROM" {print $2; exit}' apps/api/Dockerfile)
+          docker pull "$base_image" > "$RUNNER_TEMP/documind-base.log" 2>&1 \
             || { echo 'Backend base pull failed'; exit 1; }
-          docker image inspect python:3.12-slim --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/documind-base.json"
+          docker image inspect "$base_image" --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/documind-base.json"
           docker buildx build --load --platform linux/amd64 \
             --metadata-file "$RUNNER_TEMP/documind-build.json" \
             --tag "$CANDIDATE_IMAGE" --file apps/api/Dockerfile apps/api \
             > "$RUNNER_TEMP/documind-build.log" 2>&1 || { echo 'Backend Docker build failed'; exit 1; }
           docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}' > "$RUNNER_TEMP/documind-image-id"
           docker run --rm --network none "$CANDIDATE_IMAGE" python --version > "$RUNNER_TEMP/documind-python"
-          jq --slurpfile base "$RUNNER_TEMP/documind-base.json" \
+          image_size=$(docker image inspect "$CANDIDATE_IMAGE" --format '{{.Size}}')
+          jq --arg base_ref "$base_image" --argjson size "$image_size" --slurpfile base "$RUNNER_TEMP/documind-base.json" \
             --rawfile id "$RUNNER_TEMP/documind-image-id" --rawfile python "$RUNNER_TEMP/documind-python" \
             '{candidate_manifest_digest: ."containerimage.digest", image_id: ($id|rtrimstr("\n")),
-              python_version: ($python|rtrimstr("\n")), dockerfile_base: "python:3.12-slim",
+              python_version: ($python|rtrimstr("\n")), dockerfile_base: $base_ref, size_bytes: $size,
               observed_base_repo_digests: $base[0]}' \
             "$RUNNER_TEMP/documind-build.json" > "$RUNNER_TEMP/documind-evidence/image.json"
+
+      - name: Verify image runtime and parser imports
+        id: image_smoke
+        run: |
+          docker run --rm --network none "$CANDIDATE_IMAGE" id -u | grep -x 10001
+          docker run --rm --network none "$CANDIDATE_IMAGE" pip check
+          docker run --rm -i --network none "$CANDIDATE_IMAGE" python - <<'PY' | tee "$RUNNER_TEMP/documind-evidence/runtime.txt"
+          from io import BytesIO
+
+          import google.genai
+          import pymupdf
+          import qdrant_client
+          import supabase
+          from PIL import Image
+          from docx import Document
+
+          image = BytesIO()
+          Image.new("RGB", (40, 40), "blue").save(image, format="PNG")
+          with pymupdf.open() as pdf:
+              page = pdf.new_page()
+              page.insert_text((50, 50), "Synthetic parser smoke")
+              page.insert_image(pymupdf.Rect(50, 70, 90, 110), stream=image.getvalue())
+              packed = pdf.tobytes()
+          with pymupdf.open(stream=packed, filetype="pdf") as pdf:
+              page = pdf[0]
+              assert "Synthetic parser smoke" in page.get_text()
+              assert page.get_pixmap().width > 0
+              extracted = pdf.extract_image(page.get_images()[0][0])["image"]
+              assert Image.open(BytesIO(extracted)).size == (40, 40)
+          document = Document()
+          document.add_paragraph("Synthetic DOCX")
+          output = BytesIO()
+          document.save(output)
+          assert Document(BytesIO(output.getvalue())).paragraphs[0].text == "Synthetic DOCX"
+          print("PDF parsing, rendering, image extraction and DOCX passed")
+          PY
+          docker run --rm --network none "$CANDIDATE_IMAGE" dpkg-query -W > "$RUNNER_TEMP/documind-evidence/os-packages.txt"
+          docker run --rm --network none "$CANDIDATE_IMAGE" pip list --format=json > "$RUNNER_TEMP/documind-evidence/python-packages.json"
 
       - name: Start fresh Supabase and Qdrant Server
         id: services
@@ -82,6 +122,7 @@ jobs:
           supabase start --exclude studio,mailpit,imgproxy,edge-runtime,logflare,vector,realtime \
             > "$RUNNER_TEMP/documind-supabase.log" 2>&1 || { echo 'Supabase start or migration failed'; exit 1; }
           supabase status -o json > "$RUNNER_TEMP/documind-status.json" 2>/dev/null
+          sudo chown 10001:10001 "$RUNNER_TEMP/documind-status.json"
           docker run -d --name documind-ci-qdrant --memory=1g \
             -e QDRANT__TELEMETRY_DISABLED=true -p 127.0.0.1:6333:6333 "$QDRANT_IMAGE" >/dev/null
           curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:6333/readyz >/dev/null
@@ -98,27 +139,48 @@ jobs:
           ) > "$RUNNER_TEMP/documind-evidence/resource-samples.txt" &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true' EXIT
-          docker run --rm --name documind-ci-api --network host --memory=2g \
-            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
-            --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
-            -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
-            "$CANDIDATE_IMAGE" sh -ec '
-              pip install --disable-pip-version-check "psycopg[binary]==3.3.9" "psutil==7.2.2" \
-                >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
-              python /ci/apps/api/benchmarks/verify_ci_integration.py
-            ' | tee "$RUNNER_TEMP/documind-evidence/replay.log"
+          replay() {
+            local mode=$1
+            docker run --rm --name documind-ci-api --network host --memory=2g \
+              --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
+              -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
+              "$CANDIDATE_IMAGE" sh -ec '
+                pip install --disable-pip-version-check --target /tmp/ci-deps "psycopg[binary]==3.3.9" "psutil==7.2.2" \
+                  >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
+                PYTHONPATH=/tmp/ci-deps:/app python /ci/apps/api/benchmarks/verify_ci_integration.py "$1"
+              ' sh "$mode"
+          }
+          chat=0
+          recovery=0
+          replay chat | tee "$RUNNER_TEMP/documind-evidence/chat.log" || chat=$?
+          replay recovery | tee "$RUNNER_TEMP/documind-evidence/replay.log" || recovery=$?
+          jq -n --argjson chat "$chat" --argjson recovery "$recovery" \
+            '{chat_exit: $chat, recovery_exit: $recovery}' > "$RUNNER_TEMP/documind-evidence/replay-groups.json"
+          (( chat == 0 && recovery == 0 ))
 
       - name: Scan candidate image
         id: scan
         if: always() && steps.build.outcome == 'success' && !cancelled()
         run: |
           docker image save "$CANDIDATE_IMAGE" -o "$RUNNER_TEMP/documind-image.tar"
-          docker run --rm "$TRIVY_IMAGE" --version | head -n 1 > "$RUNNER_TEMP/documind-scanner-version"
-          docker run --rm --mount "type=bind,source=$RUNNER_TEMP/documind-image.tar,target=/candidate.tar,readonly" \
+          mkdir -p "$RUNNER_TEMP/documind-trivy-cache"
+          docker run --rm -e TRIVY_CACHE_DIR=/trivy-cache \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-trivy-cache,target=/trivy-cache" \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-image.tar,target=/candidate.tar,readonly" \
             "$TRIVY_IMAGE" image --input /candidate.tar --format json --no-progress \
             --scanners vuln,secret,misconfig --image-config-scanners secret,misconfig \
             > "$RUNNER_TEMP/documind-scan-raw.json" 2> "$RUNNER_TEMP/documind-scan.log" \
             || { echo 'Trivy did not complete'; exit 1; }
+          docker run --rm -e TRIVY_CACHE_DIR=/trivy-cache \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-trivy-cache,target=/trivy-cache" \
+            "$TRIVY_IMAGE" --version > "$RUNNER_TEMP/documind-evidence/trivy-version.txt"
+          head -n 1 "$RUNNER_TEMP/documind-evidence/trivy-version.txt" > "$RUNNER_TEMP/documind-scanner-version"
+          docker run --rm --network none \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-image.tar,target=/candidate.tar,readonly" \
+            "$TRIVY_IMAGE" image --input /candidate.tar --format cyclonedx --no-progress \
+            > "$RUNNER_TEMP/documind-evidence/sbom.cdx.json" 2> "$RUNNER_TEMP/documind-sbom.log" \
+            || { rm -f "$RUNNER_TEMP/documind-evidence/sbom.cdx.json"; echo 'Candidate SBOM generation failed'; }
           jq -e '.SchemaVersion and (.Results | type == "array")' "$RUNNER_TEMP/documind-scan-raw.json" >/dev/null
           jq --rawfile version "$RUNNER_TEMP/documind-scanner-version" '{
               scanner: ($version|rtrimstr("\n")),

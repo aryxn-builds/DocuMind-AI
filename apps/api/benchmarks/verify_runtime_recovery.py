@@ -273,7 +273,7 @@ class Fixture:
                         500,
                     )
 
-            do_GET = do_POST = do_PUT = do_DELETE = run_request
+            do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = run_request
 
         return Handler
 
@@ -445,6 +445,14 @@ def run_cases(fixture, base, cwd, selected=None, *, client=None, worker_env=None
     env = worker_env if worker_env is not None else (
         system_env() | {key: os.environ[key] for key in os.environ if key in WORKER_SETTINGS}
     )
+    if inspect_ready is not None:
+        doc, _, _ = submit()
+        with process(command, cwd, env):
+            until(lambda: fixture.job(doc)[0] == "ready")
+            assert fixture.job(doc)[5] == 2
+            inspect_ready(doc, submit)
+        return
+
     for boundary in ("before_parsing", "during_embedding", "during_indexing", "before_finish"):
         if selected is not None and boundary != selected:
             continue
@@ -499,8 +507,6 @@ def run_cases(fixture, base, cwd, selected=None, *, client=None, worker_env=None
                 assert search.status_code == 200
                 assert [row["page_number"] for row in search.json()["results"]] == [expected_pages]
             assert final[4] == final[3] and final[5] > 0
-            if inspect_ready is not None and boundary == "before_parsing":
-                inspect_ready(doc, submit)
             assert fixture.point_count(doc, final[4]) == final[5]
             assert not fixture.rpc(
                 "ingestion_finish",

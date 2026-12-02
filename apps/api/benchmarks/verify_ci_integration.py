@@ -46,6 +46,8 @@ class LiveFixture(Fixture):
         super().__init__(54322, DaemonVectors(QDRANT))
         self.transport = transport
         self.chat_fixture_calls = 0
+        self.conversation_patch_status = None
+        self.reject_conversation_update = False
         self.dsn = status["DB_URL"]
         db = conninfo_to_dict(self.dsn)
         assert db["host"] in ("localhost", "127.0.0.1") and db["port"] == "54322"
@@ -112,7 +114,12 @@ class LiveFixture(Fixture):
                         "host", "content-length", "connection", "accept-encoding", "transfer-encoding",
                     }
                 }
+                conversation_update = method == "PATCH" and path == "/rest/v1/conversations"
+                if conversation_update and fixture.reject_conversation_update:
+                    return self.reply({"code": "57014", "message": "Synthetic update failure"}, 503)
                 result = fixture.transport.request(method, origin + self.path, content=raw, headers=headers)
+                if conversation_update:
+                    fixture.conversation_patch_status = result.status_code
                 if method == "PUT" and path.endswith("/points") and result.is_success:
                     # Hold the acknowledgment after a real Qdrant commit.
                     fixture.pause("during_indexing")
@@ -221,7 +228,9 @@ def inspect_tenants(fixture, status, alice, bob, bob_token, document, submit):
     assert thread not in {item["id"] for item in expect(bob.get(route), 200, "foreign sidebar").json()}
     assert any(item["id"] == thread and item["document_filename"] == "audit.pdf"
                for item in expect(alice.get(route), 200, "owner sidebar").json())
-    with alice.stream("POST", messages, json={"query": "Synthetic evidence"}) as response:
+    question = "Synthetic evidence on page 2"
+    before_calls = fixture.chat_fixture_calls
+    with alice.stream("POST", messages, json={"query": question}) as response:
         expect(response, 200, "owner stream")
         assert response.headers["content-type"].startswith("text/event-stream")
         events = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
@@ -230,16 +239,48 @@ def inspect_tenants(fixture, status, alice, bob, bob_token, document, submit):
         sum("error" in json.loads(event) for event in events if event != "[DONE]"),
         fixture.chat_fixture_calls,
     )
-    assert any(json.loads(event).get("citations") for event in events[:-1]), "SSE persisted citation"
+    payloads = [json.loads(event) for event in events[:-1]]
+    assert not any("error" in event for event in payloads), "Successful SSE emitted an error"
+    assert fixture.chat_fixture_calls > before_calls, "Chat provider was called"
+    assert fixture.conversation_patch_status == 200, "Conversation PATCH forwarded to PostgREST"
+    answer = "".join(event["content"] for event in payloads if event.get("type") == "chunk")
+    assert "Synthetic page evidence" in answer, "SSE answer text"
+    citations = [item for event in payloads for item in event.get("citations", [])]
+    assert len(citations) == 1
+    assert citations[0]["document_id"] == document and citations[0]["page_number"] == 2
+    refreshed = expect(alice.get(f"{route}/{thread}"), 200, "owner history refresh").json()
+    assert refreshed["title"] == question, "Persisted conversation title"
+    user_message, assistant_message = refreshed["messages"]
+    assert (user_message["role"], user_message["content"]) == ("user", question)
+    assert (assistant_message["role"], assistant_message["content"]) == ("assistant", answer)
+    persisted, = assistant_message["citations"]
+    assert persisted["chunk_id"] == citations[0]["chunk_id"] and persisted["page_number"] == 2
     citation = fixture.statement(
-        "SELECT c.id FROM citations c JOIN messages m ON c.message_id=m.id WHERE m.conversation_id=%s LIMIT 1",
-        thread,
+        "SELECT c.id FROM citations c JOIN document_chunks dc ON dc.id=c.document_chunk_id "
+        "WHERE c.message_id=%s AND c.page_number=2 AND dc.page_number=2 AND dc.document_id=%s "
+        "AND c.user_id=dc.user_id",
+        assistant_message["id"], document,
     )
-    assert citation, "Persisted citation"
+    assert citation, "Persisted page-2 citation linked to owned chunk"
     assert expect(fixture.transport.get(
         f"{SUPABASE}/rest/v1/citations", params={"id": f"eq.{citation[0]}", "select": "id"},
         headers=db_headers,
     ), 200, "direct citation RLS").json() == []
+
+    before_calls = fixture.chat_fixture_calls
+    fixture.reject_conversation_update = True
+    try:
+        with alice.stream("POST", messages, json={"query": "Synthetic failing update"}) as response:
+            expect(response, 200, "failure stream HTTP handshake")
+            events = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
+    finally:
+        fixture.reject_conversation_update = False
+    assert len(events) == 1 and events[0] != "[DONE]", "Failure stream terminates without DONE"
+    assert json.loads(events[0]) == {"error": "Generation failed. Please try again."}
+    assert fixture.chat_fixture_calls == before_calls, "Failed update made no chat provider call"
+    print(json.dumps({"passed": ["PostgREST conversation PATCH 200", "SSE answer and DONE",
+                                 "user and assistant persisted", "page-2 citation and history",
+                                 "foreign citation blocked", "failure SSE without DONE"]}), flush=True)
 
     # Each HTTP request still passes admission. Reset only the disposable search window.
     def search(client, target):
@@ -327,20 +368,19 @@ def main():
                     expect(alice.get(identity, headers={"Authorization": "Bearer invalid"}), 401, "invalid JWT")
                     try:
                         run_cases(fixture, base, directory, client=alice, worker_env=env,
-                                  inspect_ready=lambda doc, submit: inspect_tenants(
+                                  inspect_ready=(lambda doc, submit: inspect_tenants(
                                       fixture, status, alice, bob, bob_token, doc, submit,
-                                  ))
-                    except Exception:
+                                  )) if sys.argv[1:] == ["chat"] else None)
+                    finally:
                         api_log.seek(0)
-                        # Only allowlisted event names, provider names, and exception classes.
+                        # Match only the permitted structured fields. Provider bodies and DB details stay local.
                         markers = re.findall(
-                            r"\b(?:rag\.generation_failed|chat\.stream_failed|rag\.request_rejected|"
-                            r"search\.failed|chat\.provider_failed provider=(?:gemini|groq)) "
-                            r"error_type=[A-Za-z][A-Za-z0-9_]*\b",
+                            r"\bchat\.stage_failed operation=[a-z_]+ error_type=[A-Za-z][A-Za-z0-9_]*"
+                            r" code=(?:[A-Z0-9]{5}|PGRST[0-9]{3}|-) status=(?:[1-5][0-9]{2}|-)"
+                            r" correlation_id=(?:[0-9a-f]{32}|-) elapsed_ms=[0-9]+\.[0-9]{2}\b",
                             api_log.read(),
                         )
-                        print(json.dumps({"api_error_types": markers[-12:]}), flush=True)
-                        raise
+                        print(json.dumps({"chat_stage_failures": markers[-12:]}), flush=True)
             finally:
                 fixture.resume.set()
                 server.shutdown()

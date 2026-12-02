@@ -12,6 +12,7 @@ from contextlib import aclosing
 import time
 
 from app.core.backend_io import blocking_io
+from app.core.chat_diagnostics import chat_stage
 from app.ai.gateway import gateway
 from app.ai.tracer import observe
 from app.repositories import citation_repository, conversation_repository, message_repository, document_repository, chunk_repository
@@ -34,17 +35,19 @@ class RagService:
             raise ValueError("Conversation not found or unauthorized")
 
         # 2. Persist user message
-        await blocking_io(message_repository.create_message,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            role="user",
-            content=request.query
-        )
+        with chat_stage("user_message"):
+            await blocking_io(message_repository.create_message,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                role="user",
+                content=request.query
+            )
 
         # 3. Retrieve relevant chunks
         t_search_start = time.perf_counter()
         
-        query_analysis = query_router.analyze(request.query)
+        with chat_stage("query_analysis"):
+            query_analysis = query_router.analyze(request.query)
         
         top_k_val = 30 if query_analysis.is_broad else (15 if query_analysis.page_numbers else 7)
         similarity_threshold_val = 0.0 if query_analysis.page_numbers else 0.3
@@ -56,7 +59,8 @@ class RagService:
             top_k=top_k_val,
             similarity_threshold=similarity_threshold_val
         )
-        search_results = await blocking_io(retrieval_service.search, user_id, search_request)
+        with chat_stage("retrieval"):
+            search_results = await blocking_io(retrieval_service.search, user_id, search_request)
         t_search_ms = int((time.perf_counter() - t_search_start) * 1000)
         logger.info(f"[PERF_CHAT] qdrant_search_ms={t_search_ms} document_id={request.document_id} top_k={top_k_val}")
 
@@ -89,11 +93,14 @@ class RagService:
         
         if request.document_id:
             # Always inject summary if present to maintain macro context for large documents
-            doc_summary = await blocking_io(chunk_repository.get_document_summary, str(request.document_id), user_id)
+            doc_summary = None
+            with chat_stage("document_summary", optional=True):
+                doc_summary = await blocking_io(chunk_repository.get_document_summary, str(request.document_id), user_id)
             if doc_summary:
                 doc_id_str = str(request.document_id)
                 if doc_id_str not in doc_cache:
-                    doc_db = await blocking_io(document_repository.get_document_by_id, request.document_id, user_id)
+                    with chat_stage("document_metadata"):
+                        doc_db = await blocking_io(document_repository.get_document_by_id, request.document_id, user_id)
                     doc_cache[doc_id_str] = doc_db.get("title", "Unknown Document") if doc_db else "Unknown Document"
                 filename = doc_cache[doc_id_str]
                 
@@ -120,7 +127,8 @@ class RagService:
             for res in search_results.results:
                 doc_id_str = str(res.document_id)
                 if doc_id_str not in doc_cache:
-                    doc_db = await blocking_io(document_repository.get_document_by_id, res.document_id, user_id)
+                    with chat_stage("document_metadata"):
+                        doc_db = await blocking_io(document_repository.get_document_by_id, res.document_id, user_id)
                     doc_cache[doc_id_str] = doc_db.get("title", "Unknown Document") if doc_db else "Unknown Document"
                 filename = doc_cache[doc_id_str]
                 chunk_map[str(idx)] = {
@@ -138,14 +146,15 @@ class RagService:
                 yield {"type": "chunk", "content": msg}
                 
                 # Persist assistant message and return early
-                await blocking_io(message_repository.create_message,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=msg,
-                    provider="system",
-                    model="system"
-                )
+                with chat_stage("assistant_message"):
+                    await blocking_io(message_repository.create_message,
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=msg,
+                        provider="system",
+                        model="system"
+                    )
                 return
             else:
                 context_text += "No relevant documents found for this query.\n"
@@ -153,16 +162,18 @@ class RagService:
         context_text += "--- END DOCUMENT CONTEXT ---\n"
 
         # Retrieve conversation history
-        history = await blocking_io(
-            message_repository.list_messages_for_conversation, conversation_id, user_id, recent_limit=10,
-        )
+        with chat_stage("conversation_history"):
+            history = await blocking_io(
+                message_repository.list_messages_for_conversation, conversation_id, user_id, recent_limit=10,
+            )
         
         # Update conversation timestamp and optionally the title if this is the first message
-        if len(history) == 1:
-            title = request.query[:40] + "..." if len(request.query) > 40 else request.query
-            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id, title=title)
-        else:
-            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
+        with chat_stage("conversation_update"):
+            if len(history) == 1:
+                title = request.query[:40] + "..." if len(request.query) > 40 else request.query
+                await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id, title=title)
+            else:
+                await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
 
         messages = [{"role": "system", "content": system_prompt + "\n" + context_text}]
         # Add recent history (e.g. last 10 messages)
@@ -180,17 +191,18 @@ class RagService:
         first_token = True
 
         try:
-            async with aclosing(gateway.stream_chat(messages)) as chunks:
-                async for chunk in chunks:
-                    if first_token:
-                        t_ttft_ms = int((time.perf_counter() - t_llm_start) * 1000)
-                        logger.info(f"[PERF_CHAT] ttft_ms={t_ttft_ms} document_id={request.document_id}")
-                        first_token = False
-                    provider = chunk["provider"]
-                    model = chunk["model"]
-                    content = chunk["content"]
-                    full_response += content
-                    yield {"type": "chunk", "content": content}
+            with chat_stage("gateway"):
+                async with aclosing(gateway.stream_chat(messages)) as chunks:
+                    async for chunk in chunks:
+                        if first_token:
+                            t_ttft_ms = int((time.perf_counter() - t_llm_start) * 1000)
+                            logger.info(f"[PERF_CHAT] ttft_ms={t_ttft_ms} document_id={request.document_id}")
+                            first_token = False
+                        provider = chunk["provider"]
+                        model = chunk["model"]
+                        content = chunk["content"]
+                        full_response += content
+                        yield {"type": "chunk", "content": content}
             
             t_llm_total_ms = int((time.perf_counter() - t_llm_start) * 1000)
             logger.info(f"[PERF_CHAT] llm_total_ms={t_llm_total_ms} provider={provider} model={model} length={len(full_response)}")
@@ -216,14 +228,15 @@ class RagService:
         citation_matches = set(re.findall(r"\[Source:\s*(\d+)\]", full_response, re.IGNORECASE))
 
         # 7. Persist assistant message
-        assistant_msg = await blocking_io(message_repository.create_message,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            role="assistant",
-            content=full_response,
-            provider=provider,
-            model=model
-        )
+        with chat_stage("assistant_message"):
+            assistant_msg = await blocking_io(message_repository.create_message,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                role="assistant",
+                content=full_response,
+                provider=provider,
+                model=model
+            )
 
         # 8. Validate and Persist Citations
         citations_data = []
@@ -235,10 +248,11 @@ class RagService:
 
             if valid_chunk_ids_to_fetch:
                 # Fetch valid chunks from DB to enforce user ownership
-                valid_chunks = await blocking_io(chunk_repository.get_chunks_by_ids,
-                    chunk_ids=valid_chunk_ids_to_fetch,
-                    user_id=user_id
-                )
+                with chat_stage("citation_lookup"):
+                    valid_chunks = await blocking_io(chunk_repository.get_chunks_by_ids,
+                        chunk_ids=valid_chunk_ids_to_fetch,
+                        user_id=user_id
+                    )
                 valid_chunk_map = {str(c["id"]): c for c in valid_chunks}
 
                 for idx_str in citation_matches:
@@ -275,7 +289,8 @@ class RagService:
                 db_citations = [
                     {k: v for k, v in c.items() if k != "filename"} for c in citations_data
                 ]
-                await blocking_io(citation_repository.create_citations, user_id, db_citations)
+                with chat_stage("citation_persist"):
+                    await blocking_io(citation_repository.create_citations, user_id, db_citations)
 
                 # Format citations for frontend
                 frontend_citations = []

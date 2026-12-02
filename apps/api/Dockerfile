@@ -1,12 +1,12 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 WORKDIR /app
 
-# libgl1 and libglib2.0-0 are required by PyMuPDF (fitz) for rendering.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1 \
-    libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
+# Apply Debian security updates without bringing in graphics system packages.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --create-home app
 
 COPY requirements.txt .
 
@@ -23,6 +23,7 @@ ENV PYTHONPATH=/app
 ENV MALLOC_ARENA_MAX=2
 # TORCHDYNAMO_DISABLE is no longer needed — PyTorch has been removed from this stack.
 
+USER 10001:10001
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

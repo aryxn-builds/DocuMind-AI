@@ -17,11 +17,12 @@ using backend-supplied user_id and document_id — never from user input.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
-from supabase import Client, create_client
+from supabase import Client
 
-from app.core.config import settings
+from app.core.backend_io import backend_client
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def _get_admin_client() -> Client:
     Returns a Supabase client authenticated with the service role key.
     This client bypasses RLS and must only be used server-side.
     """
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
 
 def build_storage_path(user_id: str, document_id: str, sanitized_filename: str) -> str:
@@ -49,6 +50,13 @@ def build_storage_path(user_id: str, document_id: str, sanitized_filename: str) 
     per-user isolation with a simple prefix check.
     """
     return f"{user_id}/{document_id}/{sanitized_filename}"
+
+
+def is_owned_path(path: str, user_id: str, document_id: str) -> bool:
+    segments = path.split("/")
+    return (len(segments) == 3 and segments[:2] == [user_id, document_id]
+            and segments[2] not in (".", "..")
+            and re.fullmatch(r"[a-zA-Z0-9_.-]+", segments[2]) is not None)
 
 
 def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
@@ -83,7 +91,7 @@ def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
     except Exception as exc:
         logger.error(
             "storage.signed_url_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
         raise RuntimeError(f"Failed to generate signed upload URL: {exc}") from exc
 
@@ -117,48 +125,28 @@ def generate_signed_download_url(file_path: str, expires_in_seconds: int = 3600)
     except Exception as exc:
         logger.error(
             "storage.signed_download_url_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
         raise RuntimeError(f"Failed to generate signed download URL: {exc}") from exc
 
 
-def object_exists(file_path: str) -> bool:
-    """
-    Checks whether a Storage object exists at the given path.
+def get_uploaded_object(file_path: str) -> dict | None:
+    """Return exact object metadata. Storage errors propagate to the caller."""
+    folder_prefix, filename = file_path.rsplit("/", 1)
+    result = _get_admin_client().storage.from_(STORAGE_BUCKET).list(
+        folder_prefix, {"search": filename},
+    )
+    return next((obj for obj in (result or []) if obj.get("name") == filename), None)
 
-    Used after the frontend PUT to verify the upload actually completed
-    before creating the processing_jobs record.
 
-    Returns:
-        True if the object exists, False otherwise.
-    """
-    client = _get_admin_client()
-
-    try:
-        # list() with a prefix search for the exact file path.
-        # We use the parent folder (second path segment) as the prefix and
-        # filter by the full filename.
-        parts = file_path.split("/")
-        if len(parts) < 3:
-            return False
-
-        folder_prefix = "/".join(parts[:-1])
-        filename = parts[-1]
-
-        result = client.storage.from_(STORAGE_BUCKET).list(
-            folder_prefix,
-            {"search": filename},
-        )
-
-        # result is a list of file metadata dicts.
-        return any(obj.get("name") == filename for obj in (result or []))
-
-    except Exception as exc:
-        logger.error(
-            "storage.object_exists_check_failed",
-            extra={"file_path": file_path, "error": str(exc)},
-        )
-        return False
+def object_version(obj: dict) -> str | None:
+    """Use Storage's object timestamp and opaque ETag, including multipart tags."""
+    metadata = obj.get("metadata") or {}
+    tag = metadata.get("eTag") or metadata.get("etag")
+    updated = obj.get("updated_at")
+    if tag or updated:
+        return f"{obj.get('id', '')}|{updated or ''}|{tag or ''}"
+    return None
 
 
 def delete_object(file_path: str) -> bool:
@@ -180,14 +168,13 @@ def delete_object(file_path: str) -> bool:
         client.storage.from_(STORAGE_BUCKET).remove([file_path])
         logger.info(
             "storage.object_deleted",
-            extra={"file_path": file_path},
         )
         return True
 
     except Exception as exc:
         logger.error(
             "storage.object_delete_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
         return False
 
@@ -202,15 +189,4 @@ def download_document(file_path: str) -> bytes:
     Raises:
         RuntimeError: if the download fails.
     """
-    client = _get_admin_client()
-    try:
-        response = client.storage.from_(STORAGE_BUCKET).download(file_path)
-        if not response:
-            raise RuntimeError("Empty response from Supabase storage download.")
-        return response
-    except Exception as exc:
-        logger.error(
-            "storage.download_failed",
-            extra={"file_path": file_path, "error": str(exc)},
-        )
-        raise RuntimeError(f"Failed to download document: {exc}") from exc
+    return _get_admin_client().storage.from_(STORAGE_BUCKET).download(file_path)

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState } from 'react'
 import { MessageSquare, Plus, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import type { Conversation } from './DocumentWorkspaceClient'
 // Native JS date utils instead of date-fns
@@ -21,45 +21,31 @@ export function ChatHistorySidebar({
   onNewChat,
   refreshTrigger
 }: ChatHistorySidebarProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [history, setHistory] = useState<{ token: string; conversations: Conversation[] }>()
   const [isCollapsed, setIsCollapsed] = useState(false)
-  const [isLoading, setIsLoading] = useState(true)
+  const conversations = history?.token === accessToken ? history.conversations : []
+  const isLoading = Boolean(accessToken) && history?.token !== accessToken
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-  const fetchConversations = useCallback(async (signal?: AbortSignal) => {
-    if (!accessToken) return
-
-    try {
-      const res = await fetch(`${API_URL}/api/v1/conversations`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal
-      })
-      if (res.ok) {
-        const data: Conversation[] = await res.json()
-        console.log(
-          `[CHAT_HISTORY] sidebar_loaded conversation_count=${data.length} ` +
-            `user_ids=${[...new Set(data.map(c => c.document_id))].join(',')}`
-        )
-        setConversations(data)
-      } else {
-        console.error(`[CHAT_HISTORY] sidebar_fetch_failed status=${res.status}`)
-      }
-    } catch (e: unknown) {
-      const err = e as { name?: string }
-      if (err?.name !== 'AbortError') {
-        console.error('[CHAT_HISTORY] sidebar_fetch_error', e)
-      }
-    } finally {
-      setIsLoading(false)
-    }
-  }, [accessToken, API_URL])
-
   useEffect(() => {
-    const abortController = new AbortController()
-    fetchConversations(abortController.signal)
-    return () => abortController.abort()
-  }, [fetchConversations, refreshTrigger])
+    if (!accessToken) return
+    const controller = new AbortController()
+    const { signal } = controller
+
+    fetch(`${API_URL}/api/v1/conversations`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal,
+    }).then(async response => {
+      const rows: Conversation[] = response.ok ? await response.json() : []
+      if (!signal.aborted) {
+        setHistory({ token: accessToken, conversations: rows })
+      }
+    }).catch(() => {
+      if (!signal.aborted) setHistory({ token: accessToken, conversations: [] })
+    })
+    return () => controller.abort()
+  }, [accessToken, API_URL, refreshTrigger])
 
   const groupConversations = () => {
     const todayItems: Conversation[] = []

@@ -1,0 +1,167 @@
+name: Isolated Linux integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/phase-2-hardening
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-linux-integration
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  integration:
+    if: >-
+      github.event.repository.private == false && (
+        (github.repository == 'aryxn-builds/DocuMind-AI' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feature/phase-2-hardening' &&
+          !github.event.deleted) ||
+        (github.repository != 'aryxn-builds/DocuMind-AI' &&
+          github.event_name == 'workflow_dispatch' &&
+          vars.DOCUMIND_EPHEMERAL_CI == 'true')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SUPABASE_VERSION: 2.76.15
+      QDRANT_IMAGE: qdrant/qdrant:v1.16.3
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.74.0
+      CANDIDATE_IMAGE: documind-api:integration
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Prepare evidence and install Supabase CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/documind-evidence" "$RUNNER_TEMP/documind-bin"
+          printf '{"sha":"%s","run_id":"%s","url":"%s/%s/actions/runs/%s"}\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+            > "$RUNNER_TEMP/documind-evidence/run.json"
+          date +%s > "$RUNNER_TEMP/documind-start"
+          curl -fsSL --retry 3 "https://github.com/supabase/cli/releases/download/v${SUPABASE_VERSION}/supabase_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/documind-bin" supabase
+          echo "$RUNNER_TEMP/documind-bin" >> "$GITHUB_PATH"
+
+      - name: Build deployment Dockerfile
+        id: build
+        run: |
+          docker pull python:3.12-slim > "$RUNNER_TEMP/documind-base.log" 2>&1 \
+            || { echo 'Backend base pull failed'; exit 1; }
+          docker image inspect python:3.12-slim --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/documind-base.json"
+          docker buildx build --load --platform linux/amd64 \
+            --metadata-file "$RUNNER_TEMP/documind-build.json" \
+            --tag "$CANDIDATE_IMAGE" --file apps/api/Dockerfile apps/api \
+            > "$RUNNER_TEMP/documind-build.log" 2>&1 || { echo 'Backend Docker build failed'; exit 1; }
+          docker image inspect "$CANDIDATE_IMAGE" --format '{{.Id}}' > "$RUNNER_TEMP/documind-image-id"
+          docker run --rm --network none "$CANDIDATE_IMAGE" python --version > "$RUNNER_TEMP/documind-python"
+          jq --slurpfile base "$RUNNER_TEMP/documind-base.json" \
+            --rawfile id "$RUNNER_TEMP/documind-image-id" --rawfile python "$RUNNER_TEMP/documind-python" \
+            '{candidate_manifest_digest: ."containerimage.digest", image_id: ($id|rtrimstr("\n")),
+              python_version: ($python|rtrimstr("\n")), dockerfile_base: "python:3.12-slim",
+              observed_base_repo_digests: $base[0]}' \
+            "$RUNNER_TEMP/documind-build.json" > "$RUNNER_TEMP/documind-evidence/image.json"
+
+      - name: Start fresh Supabase and Qdrant Server
+        id: services
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/documind-supabase"
+          cd "$RUNNER_TEMP/documind-supabase"
+          supabase init >/dev/null 2>&1 || { echo 'Supabase initialization failed'; exit 1; }
+          cp -r "$GITHUB_WORKSPACE/supabase/migrations" supabase/migrations
+          supabase start --exclude studio,mailpit,imgproxy,edge-runtime,logflare,vector,realtime \
+            > "$RUNNER_TEMP/documind-supabase.log" 2>&1 || { echo 'Supabase start or migration failed'; exit 1; }
+          supabase status -o json > "$RUNNER_TEMP/documind-status.json" 2>/dev/null
+          docker run -d --name documind-ci-qdrant --memory=1g \
+            -e QDRANT__TELEMETRY_DISABLED=true -p 127.0.0.1:6333:6333 "$QDRANT_IMAGE" >/dev/null
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:6333/readyz >/dev/null
+
+      - name: Real-service replay
+        id: replay
+        run: |
+          (
+            while true; do
+              docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' \
+                | grep -E '^documind-ci-(api|qdrant) ' || true
+              sleep 5
+            done
+          ) > "$RUNNER_TEMP/documind-evidence/resource-samples.txt" &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          docker run --rm --name documind-ci-api --network host --memory=2g \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
+            -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
+            "$CANDIDATE_IMAGE" sh -ec '
+              pip install --disable-pip-version-check "psycopg[binary]==3.3.9" "psutil==7.2.2" \
+                >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
+              python /ci/apps/api/benchmarks/verify_ci_integration.py
+            ' | tee "$RUNNER_TEMP/documind-evidence/replay.log"
+
+      - name: Scan candidate image
+        id: scan
+        if: always() && steps.build.outcome == 'success' && !cancelled()
+        run: |
+          docker image save "$CANDIDATE_IMAGE" -o "$RUNNER_TEMP/documind-image.tar"
+          docker run --rm "$TRIVY_IMAGE" --version | head -n 1 > "$RUNNER_TEMP/documind-scanner-version"
+          docker run --rm --mount "type=bind,source=$RUNNER_TEMP/documind-image.tar,target=/candidate.tar,readonly" \
+            "$TRIVY_IMAGE" image --input /candidate.tar --format json --no-progress \
+            --scanners vuln,secret,misconfig --image-config-scanners secret,misconfig \
+            > "$RUNNER_TEMP/documind-scan-raw.json" 2> "$RUNNER_TEMP/documind-scan.log" \
+            || { echo 'Trivy did not complete'; exit 1; }
+          jq -e '.SchemaVersion and (.Results | type == "array")' "$RUNNER_TEMP/documind-scan-raw.json" >/dev/null
+          jq --rawfile version "$RUNNER_TEMP/documind-scanner-version" '{
+              scanner: ($version|rtrimstr("\n")),
+              secret_findings: ([.Results[] | .Secrets[]?] | length),
+              configuration_findings: ([.Results[] | .Misconfigurations[]? | select(.Status=="FAIL")]
+                                        | group_by(.Severity) | map({severity: .[0].Severity, count: length})),
+              vulnerability_counts: ([.Results[] | .Vulnerabilities[]?]
+                                     | group_by(.Severity) | map({severity: .[0].Severity, count: length})),
+              vulnerabilities: [.Results[] | .Vulnerabilities[]? |
+                select(.Severity == "CRITICAL" or .Severity == "HIGH" or .Severity == "MEDIUM") |
+                {id: .VulnerabilityID, severity: .Severity, package: .PkgName,
+                 installed: .InstalledVersion, fixed: .FixedVersion}]
+            }' "$RUNNER_TEMP/documind-scan-raw.json" > "$RUNNER_TEMP/documind-evidence/scan.json"
+          jq -e '.secret_findings == 0 and
+            all(.vulnerabilities[]; .severity != "CRITICAL" and .severity != "HIGH")' \
+            "$RUNNER_TEMP/documind-evidence/scan.json" >/dev/null
+
+      - name: Record results and release temporary services
+        if: always()
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          evidence="$RUNNER_TEMP/documind-evidence"
+          mkdir -p "$evidence"
+          if [[ -f "$RUNNER_TEMP/documind-start" ]]; then
+            duration=$(( $(date +%s) - $(cat "$RUNNER_TEMP/documind-start") ))
+            jq -n --argjson seconds "$duration" --arg replay "$REPLAY_OUTCOME" --arg scan "$SCAN_OUTCOME" \
+              '{elapsed_seconds: $seconds, real_service_replay: $replay, image_scan: $scan,
+                browser: "unexecuted"}' > "$evidence/outcomes.json"
+          fi
+          docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' \
+            > "$evidence/container-snapshot.txt" || true
+          docker ps --format '{{.Names}} {{.Image}}' > "$evidence/service-images.txt" || true
+          docker rm -f documind-ci-api documind-ci-qdrant >/dev/null 2>&1 || true
+          if [[ -d "$RUNNER_TEMP/documind-supabase" ]]; then
+            (cd "$RUNNER_TEMP/documind-supabase" && supabase stop --no-backup >/dev/null 2>&1) || true
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && !cancelled()
+        with:
+          name: integration-evidence
+          path: ${{ runner.temp }}/documind-evidence/
+          retention-days: 3
+          if-no-files-found: error

@@ -5,9 +5,8 @@ Collection: document_chunks
 Vector: single unnamed dense vector, 768 dimensions, COSINE distance
 Model: gemini-embedding-2
 
-On initialization the service validates that the existing collection
-matches the required schema.  If it does not (wrong dimension, named
-vectors, etc.), the collection is deleted and cleanly recreated.
+Initialization validates the collection schema. An incompatible collection
+is preserved and requires a reviewed migration.
 
 Payload indexes are created for user_id and document_id because these
 fields are used in every filter (multi-tenant isolation + per-document
@@ -16,10 +15,12 @@ cleanup/search).
 
 import logging
 import threading
+from collections.abc import Callable
 
 try:
     from qdrant_client import QdrantClient
     from qdrant_client.http import models as qmodels
+    from qdrant_client.http.exceptions import UnexpectedResponse
 except ImportError:
     QdrantClient = None  # type: ignore[misc]
     qmodels = None  # type: ignore[assignment]
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 # Thread lock so only one thread performs collection init.
 _init_lock = threading.Lock()
+
+
+class VectorSchemaMismatch(RuntimeError):
+    """The configured collection needs an explicit index migration."""
 
 
 class QdrantService:
@@ -58,7 +63,7 @@ class QdrantService:
             url = settings.qdrant_url
             api_key = settings.qdrant_api_key
 
-            kwargs: dict = {"url": url, "timeout": 30.0}
+            kwargs: dict = {"url": url, "timeout": 15, "pool_size": settings.backend_pool_size}
             if api_key:
                 kwargs["api_key"] = api_key
 
@@ -74,8 +79,7 @@ class QdrantService:
                 )
             except Exception as e:
                 logger.error(
-                    f"[QDRANT] initialization_failed error={e}",
-                    exc_info=True,
+                    f"[QDRANT] initialization_failed error_type={type(e).__name__}",
                 )
                 self.client = None
                 raise
@@ -101,8 +105,12 @@ class QdrantService:
                 f"[QDRANT] collection_not_found "
                 f"collection={self.COLLECTION_NAME}"
             )
-            self._create_collection()
-            return
+            try:
+                self._create_collection()
+                return
+            except UnexpectedResponse as exc:
+                if exc.status_code != 409 or not self.client.collection_exists(self.COLLECTION_NAME):
+                    raise
 
         # Collection exists — inspect its schema.
         info = self.client.get_collection(self.COLLECTION_NAME)
@@ -113,50 +121,11 @@ class QdrantService:
             f"existing_schema_type={type(vectors_config).__name__}"
         )
 
-        # Determine whether schema is correct.
-        needs_recreate = False
-        reason = ""
-
-        if isinstance(vectors_config, qmodels.VectorParams):
-            # Single unnamed vector — this is what we want.
-            actual_dim = vectors_config.size
-            logger.info(
-                f"[QDRANT] expected_dimension={self.VECTOR_SIZE} "
-                f"actual_dimension={actual_dim}"
-            )
-            if actual_dim != self.VECTOR_SIZE:
-                needs_recreate = True
-                reason = (
-                    f"dimension_mismatch "
-                    f"expected={self.VECTOR_SIZE} "
-                    f"actual={actual_dim}"
-                )
-        elif isinstance(vectors_config, dict):
-            # Named vectors — we need unnamed.  Always recreate.
-            needs_recreate = True
-            reason = (
-                f"named_vectors_detected "
-                f"keys={list(vectors_config.keys())}"
-            )
-        else:
-            # Unknown config type — recreate to be safe.
-            needs_recreate = True
-            reason = (
-                f"unknown_config_type={type(vectors_config).__name__}"
-            )
-
-        if needs_recreate:
-            logger.warning(
-                f"[QDRANT] schema_mismatch_detected "
-                f"reason={reason} — recreating collection"
-            )
-            self.client.delete_collection(self.COLLECTION_NAME)
-            self._create_collection()
-        else:
-            logger.info("[QDRANT] dimension_validation=passed")
-            # Ensure payload indexes exist even for pre-existing
-            # collections (idempotent operation).
-            self._ensure_payload_indexes()
+        if (not isinstance(vectors_config, qmodels.VectorParams)
+                or vectors_config.size != self.VECTOR_SIZE
+                or vectors_config.distance != qmodels.Distance.COSINE):
+            raise VectorSchemaMismatch("Incompatible Qdrant collection schema.")
+        self._ensure_payload_indexes(set(info.payload_schema or {}))
 
     def _create_collection(self):
         """Create document_chunks with a single unnamed 768-dim vector."""
@@ -179,39 +148,20 @@ class QdrantService:
             f"dimension={self.VECTOR_SIZE}"
         )
 
-    def _ensure_payload_indexes(self):
-        """Create payload indexes for fields used in filters.
-
-        Qdrant requires an index on any field used in a filter.
-        create_payload_index is idempotent — safe to call even if
-        the index already exists.
-        """
-        for field in ["user_id", "document_id"]:
-            try:
+    def _ensure_payload_indexes(self, existing: set[str] | None = None) -> None:
+        for name, schema in {
+            "user_id": qmodels.PayloadSchemaType.KEYWORD,
+            "document_id": qmodels.PayloadSchemaType.KEYWORD,
+            "ingestion_generation": qmodels.PayloadSchemaType.KEYWORD,
+            "page_number": qmodels.PayloadSchemaType.INTEGER,
+        }.items():
+            if name not in (existing or set()):
                 self.client.create_payload_index(
                     collection_name=self.COLLECTION_NAME,
-                    field_name=field,
-                    field_schema=qmodels.PayloadSchemaType.KEYWORD,
+                    field_name=name,
+                    field_schema=schema,
+                    wait=True,
                 )
-            except Exception:
-                # Already exists — ignore.
-                pass
-
-        try:
-            self.client.create_payload_index(
-                collection_name=self.COLLECTION_NAME,
-                field_name="page_number",
-                field_schema=qmodels.PayloadSchemaType.INTEGER,
-            )
-        except Exception:
-            # Already exists — ignore.
-            pass
-
-        logger.info(
-            f"[QDRANT] user_id_index=ready "
-            f"document_id_index=ready "
-            f"page_number_index=ready"
-        )
 
     # ------------------------------------------------------------------
     # Upsert
@@ -221,6 +171,9 @@ class QdrantService:
         self,
         chunks_with_vectors: list[tuple[Chunk, list[float]]],
         user_id: str,
+        *,
+        generation: str | None = None,
+        before_batch: Callable[[], None] | None = None,
     ):
         """Upsert chunk vectors into Qdrant.
 
@@ -261,6 +214,8 @@ class QdrantService:
                 "section_path": chunk.section_path,
                 "content_preview": chunk.content_preview,
             }
+            if generation is not None:
+                payload["ingestion_generation"] = generation
 
             # Unnamed vector: vector=list[float], NOT vector={"name": [...]}
             points.append(
@@ -274,10 +229,13 @@ class QdrantService:
         # Batch upsert to prevent timeouts on large documents
         batch_size = 100
         for i in range(0, len(points), batch_size):
+            if before_batch is not None:
+                before_batch()
             batch = points[i: i + batch_size]
             self.client.upsert(
                 collection_name=self.COLLECTION_NAME,
                 points=batch,
+                wait=True,
             )
 
         logger.info(
@@ -289,34 +247,23 @@ class QdrantService:
     # Delete
     # ------------------------------------------------------------------
 
-    def delete_by_document(self, document_id: str, user_id: str):
-        """Delete all points for a document.
-
-        Both user_id and document_id are used in the filter — both
-        have KEYWORD payload indexes created during initialization.
-        """
-        self._initialize()
+    def delete_by_document(
+        self, document_id: str, user_id: str, *, generation: str | None = None
+    ) -> None:
+        """Remove vectors within an owned document or one abandoned attempt."""
         if not user_id:
-            raise ValueError(
-                "user_id is mandatory for Qdrant delete."
-            )
-        if not self.client:
-            return
-
+            raise ValueError("user_id is mandatory for Qdrant delete.")
+        self._initialize()
+        filters = [
+            qmodels.FieldCondition(key="user_id", match=qmodels.MatchValue(value=user_id)),
+            qmodels.FieldCondition(key="document_id", match=qmodels.MatchValue(value=document_id)),
+        ]
+        if generation is not None:
+            filters.append(qmodels.FieldCondition(
+                key="ingestion_generation", match=qmodels.MatchValue(value=generation),
+            ))
         self.client.delete(
             collection_name=self.COLLECTION_NAME,
-            points_selector=qmodels.Filter(
-                must=[
-                    qmodels.FieldCondition(
-                        key="user_id",
-                        match=qmodels.MatchValue(value=user_id),
-                    ),
-                    qmodels.FieldCondition(
-                        key="document_id",
-                        match=qmodels.MatchValue(
-                            value=document_id,
-                        ),
-                    ),
-                ]
-            ),
+            points_selector=qmodels.Filter(must=filters),
+            wait=True,
         )

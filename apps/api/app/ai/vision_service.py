@@ -4,6 +4,7 @@ import time
 
 from app.ai.models import BlockType, NormalizedDocument
 from app.core.config import settings
+from app.services.quota_service import QuotaDenied, reserve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ class VisionEnrichmentService:
         from google.genai import types
         import concurrent.futures
 
-        client = genai.Client(api_key=settings.gemini_api_key)
+        client = genai.Client(api_key=settings.gemini_api_key, http_options=types.HttpOptions(timeout=20000, retry_options=types.HttpRetryOptions(attempts=1)))
 
         image_blocks = [b for b in document.blocks if b.block_type == BlockType.IMAGE and b.image_ref]
         
@@ -52,19 +53,23 @@ class VisionEnrichmentService:
 
                     for attempt in range(retries):
                         try:
+                            reserve_provider("gemini", self.model_name, len(image_bytes) + 2500)
                             response = client.models.generate_content(
                                 model=self.model_name,
                                 contents=[
                                     "Describe the contents of the attached image in detail. Focus on text, data, charts, and structural diagrams.",
                                     types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-                                ]
+                                ],
+                                config=types.GenerateContentConfig(max_output_tokens=2500),
                             )
                             page_info = f", Page {block.page_number}" if block.page_number else ""
                             block.content = f"[Image{page_info}]: {response.text}"
                             success = True
                             break
+                        except QuotaDenied:
+                            break
                         except Exception as e:
-                            logger.warning(f"Vision API error (attempt {attempt+1}): {e}")
+                            logger.warning("vision.failed error_type=%s", type(e).__name__)
                             if attempt < retries - 1:
                                 time.sleep(backoff)
                                 backoff *= 2
@@ -81,7 +86,7 @@ class VisionEnrichmentService:
             block.image_ref = None
 
         # Execute vision calls concurrently (max 3 workers to prevent hitting strict free tier RPM/burst limits)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+        with client, concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
             list(executor.map(_process_block, blocks_to_process))
 
         return document

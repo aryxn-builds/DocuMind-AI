@@ -1,0 +1,2619 @@
+{
+  "audit_date": "2026-12-02",
+  "decision": "NO-GO",
+  "before": {
+    "unit_tests": 120,
+    "coverage_percent": 63,
+    "eslint_errors": 6,
+    "eslint_warnings": 1,
+    "phase_verified": [
+      9,
+      15,
+      13
+    ],
+    "npm": {
+      "critical": 2,
+      "high": 5,
+      "moderate": 9
+    },
+    "python_advisory_entries": 112
+  },
+  "after": {
+    "unit_tests": 132,
+    "unit_failures": 0,
+    "unit_skips": 0,
+    "unit_warnings": 3,
+    "unit_seconds": 4.3,
+    "coverage": {
+      "statements": 2513,
+      "missed": 917,
+      "rounded_percent": 64
+    },
+    "eslint_errors": 0,
+    "eslint_warnings": 0,
+    "typecheck": "passed",
+    "next_build": "passed",
+    "phase_verified": [
+      9,
+      17,
+      14
+    ],
+    "phase_applicable": [
+      12,
+      27,
+      31
+    ]
+  },
+  "authorization": {
+    "before": {
+      "expected_http": 404,
+      "actual_http": 500,
+      "guarded_write_reached": true,
+      "real_insert": false
+    },
+    "after": "passed API and PostgreSQL synthetic regression tests",
+    "migration_tested_only_in_disposable_database": true
+  },
+  "page_boundary_regression": {
+    "failed_before": true,
+    "passed_after": true,
+    "real_search_page_filter": "passed for page 101 in local worker integration"
+  },
+  "runtime": {
+    "previous_worker_smoke_replay": {
+      "exit_code": 0,
+      "seconds": 12.075,
+      "valid_pdf_chunks": 1,
+      "invalid_pdf_error": "invalid_file"
+    },
+    "profile": "FastAPI ASGI + native PostgreSQL 19.0 + real worker processes + disk-backed Qdrant Local. Data API adapter, Storage and Gemini fixtures.",
+    "daemon_native_attempt": {
+      "result": "blocked",
+      "winerror": 4551
+    },
+    "crash_cases": [
+      {
+        "crash_boundary": "before_parsing",
+        "recovery_seconds": 17.898,
+        "attempts": 2,
+        "document": "ready",
+        "job": "completed",
+        "stale_finish_rejected": true,
+        "points_at_crash": 0,
+        "points_before_cleanup": 2,
+        "physical_after_cleanup": 2,
+        "logical_chunks": 2
+      },
+      {
+        "crash_boundary": "during_embedding",
+        "recovery_seconds": 15.542,
+        "attempts": 2,
+        "document": "ready",
+        "job": "completed",
+        "stale_finish_rejected": true,
+        "points_at_crash": 0,
+        "points_before_cleanup": 2,
+        "physical_after_cleanup": 2,
+        "logical_chunks": 2
+      },
+      {
+        "crash_boundary": "during_indexing",
+        "recovery_seconds": 21.025,
+        "attempts": 2,
+        "document": "ready",
+        "job": "completed",
+        "stale_finish_rejected": true,
+        "points_at_crash": 100,
+        "points_before_cleanup": 201,
+        "physical_after_cleanup": 101,
+        "logical_chunks": 101
+      },
+      {
+        "crash_boundary": "before_finish",
+        "recovery_seconds": 16.018,
+        "attempts": 2,
+        "document": "ready",
+        "job": "completed",
+        "stale_finish_rejected": true,
+        "points_at_crash": 2,
+        "points_before_cleanup": 4,
+        "physical_after_cleanup": 2,
+        "logical_chunks": 2
+      }
+    ],
+    "deletion_and_quota": {
+      "queued_delete_storage_failure": 503,
+      "deleting_preview": 404,
+      "retry_delete": 204,
+      "repeat_delete": 404,
+      "retry_deleted_job": 404,
+      "ledger_outage": 503,
+      "delete_ready_vector_retry": true,
+      "delete_during_indexing": true,
+      "local_search_exhaustion": 429,
+      "cleared_window": 200,
+      "provider_calls_during_ledger_outage": 0
+    },
+    "cleanup_schedule": "Eligibility advanced in disposable database only",
+    "lease_seconds": 15
+  },
+  "browser": {
+    "browser": "Playwright local fixture",
+    "completed": [
+      "redirect-and-login",
+      "upload-register-refresh-failure-retry-ready-terminal-polling",
+      "pdf-preview-create-chat-stream-citation-refresh",
+      "conversation-switch-keeps-histories-separate",
+      "foreign-document-and-conversation-not-rendered",
+      "delete-logout-and-invalidated-session"
+    ]
+  },
+  "deployment": {
+    "vercel_frontend_metadata": "READY — starting Git HEAD",
+    "has_worktree_remediation": false,
+    "supabase_link": "unverified",
+    "deployed_app_runtime": "unverified",
+    "plan_and_billing": "unverified",
+    "additional_cost_inr": 0
+  },
+  "dependencies": {
+    "frontend_before": [
+      {
+        "name": "@tailwindcss/typography",
+        "direct": true,
+        "severity": "moderate",
+        "range": "<=0.0.0-insiders.fda8ce5 || >=0.5.5",
+        "fix": {
+          "name": "@tailwindcss/typography",
+          "version": "0.5.4",
+          "isSemVerMajor": true
+        },
+        "via": [
+          "postcss-selector-parser"
+        ]
+      },
+      {
+        "name": "@typescript-eslint/eslint-plugin",
+        "direct": false,
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true,
+        "via": [
+          "@typescript-eslint/type-utils",
+          "@typescript-eslint/utils"
+        ]
+      },
+      {
+        "name": "@typescript-eslint/parser",
+        "direct": false,
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true,
+        "via": [
+          "@typescript-eslint/typescript-estree"
+        ]
+      },
+      {
+        "name": "@typescript-eslint/type-utils",
+        "direct": false,
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true,
+        "via": [
+          "@typescript-eslint/typescript-estree",
+          "@typescript-eslint/utils"
+        ]
+      },
+      {
+        "name": "@typescript-eslint/typescript-estree",
+        "direct": false,
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true,
+        "via": [
+          "minimatch"
+        ]
+      },
+      {
+        "name": "@typescript-eslint/utils",
+        "direct": false,
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true,
+        "via": [
+          "@typescript-eslint/typescript-estree"
+        ]
+      },
+      {
+        "name": "brace-expansion",
+        "direct": false,
+        "severity": "high",
+        "range": "<=1.1.20 || 4.0.0 - 5.0.11",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-q2hr-2g5m-vwhr",
+          "https://github.com/advisories/GHSA-q2hr-2g5m-vwhr",
+          "https://github.com/advisories/GHSA-qhr7-859c-m2p7",
+          "https://github.com/advisories/GHSA-qhr7-859c-m2p7",
+          "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p",
+          "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p"
+        ]
+      },
+      {
+        "name": "cross-spawn",
+        "direct": false,
+        "severity": "critical",
+        "range": "7.0.0 - 7.0.6",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+        ]
+      },
+      {
+        "name": "js-yaml",
+        "direct": false,
+        "severity": "high",
+        "range": "4.0.0 - 4.3.1",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-2883-xcg3-v3hh"
+        ]
+      },
+      {
+        "name": "minimatch",
+        "direct": false,
+        "severity": "moderate",
+        "range": "7.0.0 - 11.0.7",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+          "https://github.com/advisories/GHSA-c859-jr93-m5j4"
+        ]
+      },
+      {
+        "name": "next",
+        "direct": true,
+        "severity": "critical",
+        "range": "16.0.0 - 16.4.4",
+        "fix": {
+          "name": "next",
+          "version": "16.4.6",
+          "isSemVerMajor": false
+        },
+        "via": [
+          "https://github.com/advisories/GHSA-p293-qw3h-jr36",
+          "https://github.com/advisories/GHSA-2xp9-vwfh-vxw4",
+          "https://github.com/advisories/GHSA-vcvr-r3jv-pc5j",
+          "https://github.com/advisories/GHSA-3w37-wq28-93x7",
+          "https://github.com/advisories/GHSA-4jqv-mc3x-m676",
+          "https://github.com/advisories/GHSA-39w2-rjm5-chcv",
+          "https://github.com/advisories/GHSA-f87g-xv8r-7p7x",
+          "https://github.com/advisories/GHSA-mcj8-r9mp-w47p",
+          "https://github.com/advisories/GHSA-cjq9-62q9-8jv4",
+          "https://github.com/advisories/GHSA-2464-fhr4-w9xw",
+          "https://github.com/advisories/GHSA-p3m5-59mp-jv5r",
+          "https://github.com/advisories/GHSA-h694-7cp9-m8p3",
+          "https://github.com/advisories/GHSA-673q-mjm6-r5xr",
+          "https://github.com/advisories/GHSA-mfr8-8qww-v76h",
+          "https://github.com/advisories/GHSA-vc7v-qv4w-wrv8",
+          "https://github.com/advisories/GHSA-7qx7-33qx-rqx2",
+          "https://github.com/advisories/GHSA-f3mh-rxg3-f5g2",
+          "https://github.com/advisories/GHSA-pc58-hwjq-p385",
+          "https://github.com/advisories/GHSA-rhh4-g77r-r9qj"
+        ]
+      },
+      {
+        "name": "postcss-selector-parser",
+        "direct": false,
+        "severity": "moderate",
+        "range": "<6.1.5",
+        "fix": {
+          "name": "@tailwindcss/typography",
+          "version": "0.5.4",
+          "isSemVerMajor": true
+        },
+        "via": [
+          "https://github.com/advisories/GHSA-rj75-hqrm-r3gf"
+        ]
+      },
+      {
+        "name": "sharp",
+        "direct": false,
+        "severity": "high",
+        "range": "<=0.35.5-rc.1",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-rgj7-g3m4-5g8c",
+          "https://github.com/advisories/GHSA-wq5f-xc86-pv6w"
+        ]
+      },
+      {
+        "name": "source-map-js",
+        "direct": false,
+        "severity": "high",
+        "range": "1.0.0 - 1.2.1",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-68fv-2mgg-jv7q"
+        ]
+      },
+      {
+        "name": "typescript-eslint",
+        "direct": false,
+        "severity": "moderate",
+        "range": "<=8.72.2",
+        "fix": true,
+        "via": [
+          "@typescript-eslint/eslint-plugin",
+          "@typescript-eslint/parser",
+          "@typescript-eslint/typescript-estree",
+          "@typescript-eslint/utils"
+        ]
+      },
+      {
+        "name": "zod",
+        "direct": false,
+        "severity": "high",
+        "range": "<4.6.6",
+        "fix": true,
+        "via": [
+          "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+        ]
+      }
+    ],
+    "frontend_final_summary": {
+      "info": 0,
+      "low": 0,
+      "moderate": 9,
+      "high": 0,
+      "critical": 0,
+      "total": 9
+    },
+    "frontend_final_entries": [
+      {
+        "name": "@tailwindcss/typography",
+        "severity": "moderate",
+        "range": "<=0.0.0-insiders.fda8ce5 || >=0.5.5",
+        "fix": {
+          "name": "@tailwindcss/typography",
+          "version": "0.5.4",
+          "isSemVerMajor": true
+        }
+      },
+      {
+        "name": "@typescript-eslint/eslint-plugin",
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true
+      },
+      {
+        "name": "@typescript-eslint/parser",
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true
+      },
+      {
+        "name": "@typescript-eslint/type-utils",
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true
+      },
+      {
+        "name": "@typescript-eslint/typescript-estree",
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true
+      },
+      {
+        "name": "@typescript-eslint/utils",
+        "severity": "moderate",
+        "range": "6.16.0 - 8.72.2",
+        "fix": true
+      },
+      {
+        "name": "minimatch",
+        "severity": "moderate",
+        "range": "7.0.0 - 11.0.7",
+        "fix": true
+      },
+      {
+        "name": "postcss-selector-parser",
+        "severity": "moderate",
+        "range": "<6.1.5",
+        "fix": {
+          "name": "@tailwindcss/typography",
+          "version": "0.5.4",
+          "isSemVerMajor": true
+        }
+      },
+      {
+        "name": "typescript-eslint",
+        "severity": "moderate",
+        "range": "<=8.72.2",
+        "fix": true
+      }
+    ],
+    "python_workstation": {
+      "entries": 95,
+      "packages": 13,
+      "identified": [
+        {
+          "name": "accelerate",
+          "version": "1.14.0",
+          "fixes": [],
+          "advisories": [
+            "PYSEC-2026-3804"
+          ]
+        },
+        {
+          "name": "docling",
+          "version": "2.120.1",
+          "fixes": [
+            "2.120.3",
+            "2.131.0",
+            "2.132.0"
+          ],
+          "advisories": [
+            "PYSEC-2026-4189",
+            "PYSEC-2026-4190",
+            "PYSEC-2026-4191",
+            "PYSEC-2026-4192",
+            "PYSEC-2026-4193",
+            "PYSEC-2026-4194",
+            "PYSEC-2026-4195",
+            "PYSEC-2026-4207",
+            "PYSEC-2026-4208"
+          ]
+        },
+        {
+          "name": "docling-slim",
+          "version": "2.120.1",
+          "fixes": [
+            "2.131.0",
+            "2.132.0"
+          ],
+          "advisories": [
+            "PYSEC-2026-4209",
+            "PYSEC-2026-4210",
+            "PYSEC-2026-4211",
+            "PYSEC-2026-4212",
+            "PYSEC-2026-4213",
+            "PYSEC-2026-4214",
+            "PYSEC-2026-4216"
+          ]
+        },
+        {
+          "name": "filelock",
+          "version": "3.32.3",
+          "fixes": [
+            "4.0.9",
+            "4.2.1"
+          ],
+          "advisories": [
+            "CVE-2026-112907",
+            "CVE-2026-112908",
+            "CVE-2026-112909",
+            "CVE-2026-112910",
+            "CVE-2026-112911",
+            "CVE-2026-112913",
+            "CVE-2026-112915",
+            "CVE-2026-112935",
+            "CVE-2026-112936",
+            "CVE-2026-112938",
+            "CVE-2026-112939",
+            "CVE-2026-112940"
+          ]
+        },
+        {
+          "name": "mail-parser",
+          "version": "4.6.2",
+          "fixes": [
+            "4.6.3"
+          ],
+          "advisories": [
+            "CVE-2026-129300"
+          ]
+        },
+        {
+          "name": "multidict",
+          "version": "6.7.1",
+          "fixes": [
+            "6.9.1"
+          ],
+          "advisories": [
+            "PYSEC-2026-4244"
+          ]
+        },
+        {
+          "name": "opentelemetry-api",
+          "version": "1.44.0",
+          "fixes": [
+            "1.45.1",
+            "1.45.2"
+          ],
+          "advisories": [
+            "CVE-2026-114603",
+            "CVE-2026-126360"
+          ]
+        },
+        {
+          "name": "pillow",
+          "version": "12.3.0",
+          "fixes": [
+            "13.0.0"
+          ],
+          "advisories": [
+            "CVE-2026-112390",
+            "CVE-2026-112391",
+            "CVE-2026-112393",
+            "CVE-2026-112395",
+            "CVE-2026-112399",
+            "CVE-2026-112400",
+            "CVE-2026-112401",
+            "CVE-2026-112404",
+            "CVE-2026-112406",
+            "CVE-2026-112891",
+            "CVE-2026-112892",
+            "CVE-2026-112893",
+            "CVE-2026-112894",
+            "CVE-2026-112895",
+            "CVE-2026-112897",
+            "CVE-2026-112899",
+            "CVE-2026-112900",
+            "CVE-2026-128066",
+            "CVE-2026-128067",
+            "CVE-2026-96638",
+            "CVE-2026-96640",
+            "CVE-2026-96778",
+            "GHSA-78g4-xqwv-q3g8",
+            "PYSEC-2026-4326",
+            "PYSEC-2026-4327",
+            "PYSEC-2026-4328",
+            "PYSEC-2026-4329",
+            "PYSEC-2026-4330",
+            "PYSEC-2026-4331",
+            "PYSEC-2026-4332",
+            "PYSEC-2026-4333",
+            "PYSEC-2026-4334",
+            "PYSEC-2026-4335",
+            "PYSEC-2026-4336",
+            "PYSEC-2026-4337",
+            "PYSEC-2026-4338",
+            "PYSEC-2026-4339",
+            "PYSEC-2026-4340",
+            "PYSEC-2026-4341",
+            "PYSEC-2026-4342",
+            "PYSEC-2026-4343",
+            "PYSEC-2026-4363"
+          ]
+        },
+        {
+          "name": "pip",
+          "version": "26.0.1",
+          "fixes": [
+            "26.1",
+            "26.1.2",
+            "26.2",
+            "26.2.0"
+          ],
+          "advisories": [
+            "PYSEC-2026-196",
+            "PYSEC-2026-2875",
+            "PYSEC-2026-2876",
+            "PYSEC-2026-3721"
+          ]
+        },
+        {
+          "name": "pyasn1",
+          "version": "0.6.4",
+          "fixes": [
+            "0.6.5"
+          ],
+          "advisories": [
+            "CVE-2026-119194",
+            "CVE-2026-119195",
+            "CVE-2026-119196",
+            "CVE-2026-119197"
+          ]
+        },
+        {
+          "name": "setuptools",
+          "version": "84.0.0",
+          "fixes": [
+            "84.1.0"
+          ],
+          "advisories": [
+            "GHSA-xmj3-9gf7-h52w"
+          ]
+        },
+        {
+          "name": "soupsieve",
+          "version": "2.9.2",
+          "fixes": [
+            "2.10.0",
+            "3.0.2",
+            "4.0.0"
+          ],
+          "advisories": [
+            "CVE-2026-126190",
+            "CVE-2026-126191",
+            "CVE-2026-126192",
+            "CVE-2026-126193"
+          ]
+        },
+        {
+          "name": "urllib3",
+          "version": "2.7.0",
+          "fixes": [
+            "2.8.0"
+          ],
+          "advisories": [
+            "PYSEC-2026-4175",
+            "PYSEC-2026-4176",
+            "PYSEC-2026-4177"
+          ]
+        }
+      ]
+    },
+    "public_pypi_records": [
+      {
+        "package": "accelerate",
+        "installed_or_staged_version": "1.14.0",
+        "advisories": [
+          {
+            "id": "GHSA-4j2p-28q2-5m79",
+            "fixed_in": [],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-3804",
+            "fixed_in": [],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "certifi",
+        "installed_or_staged_version": "2026.7.22",
+        "advisories": [
+          {
+            "id": "GHSA-6q48-6c7w-9gw2",
+            "fixed_in": [
+              "2026.10.18"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4320",
+            "fixed_in": [
+              "2026.10.18"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "docling",
+        "installed_or_staged_version": "2.120.1",
+        "advisories": [
+          {
+            "id": "GHSA-4xhp-xg4w-8ppm",
+            "fixed_in": [
+              "2.120.3"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-3cr3-8m4c-fpxw",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-p944-4xh2-x776",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9jxx-vjrv-h2rq",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-cgc7-9qp3-86m3",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-p3fw-7699-7926",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-pc36-qwjq-x68c",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-x3q2-h9hx-4r4j",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4195",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4189",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4193",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4194",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4192",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4191",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4190",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4207",
+            "fixed_in": [
+              "2.120.3"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4208",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "docling-slim",
+        "installed_or_staged_version": "2.120.1",
+        "advisories": [
+          {
+            "id": "PYSEC-2026-4214",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4209",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4211",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4216",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4210",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4212",
+            "fixed_in": [
+              "2.132.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4213",
+            "fixed_in": [
+              "2.131.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "filelock",
+        "installed_or_staged_version": "3.32.3",
+        "advisories": [
+          {
+            "id": "GHSA-v4x8-3wr5-3wq8",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9vhv-jxww-xfm5",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-567q-5qvw-pf92",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-m462-7rxw-wvpg",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-j8f7-rjxc-mr56",
+            "fixed_in": [
+              "4.0.9"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-8mx5-7m5m-r77g",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-69hj-f68j-2879",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9c4x-gm8v-wgc4",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-rfpc-qcw5-3pc4",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-cwqr-hh33-gh44",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-fq56-3cx3-fjxp",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-6627-m3xw-93mp",
+            "fixed_in": [
+              "4.2.1"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "mail-parser",
+        "installed_or_staged_version": "4.6.2",
+        "advisories": [
+          {
+            "id": "GHSA-xhrq-2mqv-q8wx",
+            "fixed_in": [
+              "4.6.3"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "multidict",
+        "installed_or_staged_version": "6.7.1",
+        "advisories": [
+          {
+            "id": "GHSA-54p9-h82j-f925",
+            "fixed_in": [
+              "6.9.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4244",
+            "fixed_in": [
+              "6.9.1"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "opentelemetry-api",
+        "installed_or_staged_version": "1.44.0",
+        "advisories": [
+          {
+            "id": "GHSA-xcq7-p3pf-p88h",
+            "fixed_in": [
+              "1.45.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-mf5v-w3w3-f6cg",
+            "fixed_in": [
+              "1.45.2"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "pillow",
+        "installed_or_staged_version": "12.3.0",
+        "advisories": [
+          {
+            "id": "GHSA-p4wg-p73j-c528",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-65qm-jvmh-6pqg",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-58r4-6rv3-gfh8",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-pchr-8j38-3x4p",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-q45j-58j2-45rg",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-462x-pgg6-55fp",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-c6hw-5grf-ff96",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-vx6w-vv9f-6gvg",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-7mwm-ghpf-9vrm",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-w889-685w-c8fh",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-j4m9-6w36-pw47",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-27h8-gf7j-v5hc",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-fc9g-5qg7-mf45",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-cp9v-662q-vvx9",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-22hg-r758-rrw9",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-74r2-7ff9-mjj2",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-xgh8-jp6q-p5x8",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-254f-3936-288h",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-jg86-v3jv-hrpm",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-f2g6-542v-9j58",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-5xm2-6676-qcp9",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-gg2r-wvfm-q9rx",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-332p-7hrc-92wf",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-4rr5-89j8-mwwm",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-24rc-8hj2-v98c",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-4rm8-3hmm-39fg",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-mrfp-p49p-3hf2",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-3j72-p6qg-6xp7",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-v9pv-5gc8-w2m6",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-g4qv-2jxx-769h",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-g842-9rc4-69pw",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9v9v-9qvf-h2hj",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-g7cr-3p24-7wf7",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-p8hx-v2p6-rp84",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-78g4-xqwv-q3g8",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-654x-cwwv-5j9c",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-5x8w-8jj5-q52h",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4327",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4328",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4326",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4339",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4340",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4343",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4334",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4337",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4341",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4330",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4338",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4335",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4336",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4331",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4332",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4329",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4333",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4342",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4363",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-xcvg-w56q-r89m",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-wqgw-9xfh-qf2g",
+            "fixed_in": [
+              "13.0.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "pip",
+        "installed_or_staged_version": "26.0.1",
+        "advisories": [
+          {
+            "id": "GHSA-58qw-9mgm-455v",
+            "fixed_in": [
+              "26.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-jp4c-xjxw-mgf9",
+            "fixed_in": [
+              "26.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-196",
+            "fixed_in": [
+              "26.1.2"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-wf93-45jw-7689",
+            "fixed_in": [
+              "26.1.2"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-2875",
+            "fixed_in": [
+              "26.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-2876",
+            "fixed_in": [
+              "26.1"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-3721",
+            "fixed_in": [
+              "26.2"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-qwm4-qh6w-59xr",
+            "fixed_in": [
+              "26.2.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "pyasn1",
+        "installed_or_staged_version": "0.6.4",
+        "advisories": [
+          {
+            "id": "GHSA-2qm8-x737-gmw5",
+            "fixed_in": [
+              "0.6.5"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-fm9c-5rcf-2q5p",
+            "fixed_in": [
+              "0.6.5"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-mm57-4v3p-rchx",
+            "fixed_in": [
+              "0.6.5"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9m75-vc3g-4x39",
+            "fixed_in": [
+              "0.6.5"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "pyjwt",
+        "installed_or_staged_version": "2.13.0",
+        "advisories": [
+          {
+            "id": "GHSA-w6j9-cwv2-h6wq",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-2gx3-rcp4-g85q",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-w2cx-738m-mc7w",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-hxm8-2xgr-2p9m",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9v7f-9g4p-ffgj",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-ffc3-869f-jxw9",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-r6x4-923q-g947",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-p4g4-x82p-q773",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-8wjv-2p76-3863",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-9j54-fg26-wv3r",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-jwrc-g2q2-pq5p",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-42vr-xj54-vc7v",
+            "fixed_in": [
+              "2.15.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-gvp8-978c-rx2q",
+            "fixed_in": [],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4145",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4146",
+            "fixed_in": [],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4149",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4152",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4144",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4143",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4148",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4140",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4141",
+            "fixed_in": [
+              "2.15.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4147",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4151",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4150",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4142",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-x33g-cr3x-6449",
+            "fixed_in": [
+              "2.15.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4183",
+            "fixed_in": [
+              "2.15.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-pxh4-856f-4h89",
+            "fixed_in": [
+              "2.14.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "setuptools",
+        "installed_or_staged_version": "84.0.0",
+        "advisories": [
+          {
+            "id": "GHSA-xmj3-9gf7-h52w",
+            "fixed_in": [
+              "84.1.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "soupsieve",
+        "installed_or_staged_version": "2.9.2",
+        "advisories": [
+          {
+            "id": "GHSA-4j63-6c4x-wfg4",
+            "fixed_in": [
+              "2.10.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-mmhr-3c5m-f64f",
+            "fixed_in": [
+              "4.0.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-7g44-g9rc-x53w",
+            "fixed_in": [
+              "3.0.2"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-6655-6qjp-jx7x",
+            "fixed_in": [
+              "3.0.2"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "urllib3",
+        "installed_or_staged_version": "2.7.0",
+        "advisories": [
+          {
+            "id": "GHSA-8988-9cw3-xx77",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-gh4c-6fx4-qh6g",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "GHSA-vxq7-64xx-v4gw",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4177",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4176",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          },
+          {
+            "id": "PYSEC-2026-4175",
+            "fixed_in": [
+              "2.8.0"
+            ],
+            "withdrawn": null
+          }
+        ]
+      },
+      {
+        "package": "pyjwt",
+        "installed_or_staged_version": "2.15.1",
+        "advisories": []
+      },
+      {
+        "package": "certifi",
+        "installed_or_staged_version": "2026.11.20",
+        "advisories": []
+      },
+      {
+        "package": "pillow",
+        "installed_or_staged_version": "13.0.0",
+        "advisories": []
+      }
+    ],
+    "pillow_overlay": "Pillow 13.0.0 passed offline suite and PNG/JPEG contract test; existing optional Docling pins conflict with Pillow 13",
+    "clean_runtime": "88 requirements resolved, full suite blocked by Windows policy for cryptography DLL",
+    "production_image": "unverified"
+  },
+  "performance": {
+    "sql": [
+      {
+        "variant": "full",
+        "rows": 500,
+        "json_bytes": 217501,
+        "execution_ms": 1.547,
+        "plan": "Sort"
+      },
+      {
+        "variant": "context",
+        "rows": 10,
+        "json_bytes": 2291,
+        "execution_ms": 0.5,
+        "plan": "Limit"
+      },
+      {
+        "conversation_list": "pre_scope",
+        "queries_per_request": 1,
+        "samples": 100,
+        "p50_ms": 1.217,
+        "p95_ms": 1.682
+      },
+      {
+        "conversation_list": "owner_scoped",
+        "queries_per_request": 1,
+        "samples": 100,
+        "p50_ms": 1.277,
+        "p95_ms": 1.729
+      },
+      {
+        "legacy_registration_db_p50_ms": 3.267,
+        "legacy_registration_db_p95_ms": 4.071,
+        "n": 20
+      },
+      {
+        "lanes": 1,
+        "processed": 20,
+        "registration_p50_ms": 1.644,
+        "registration_p95_ms": 2.574,
+        "queue_wait_p50_ms": 149.933,
+        "register_to_ready_p95_ms": 260.429,
+        "db_only_docs_min": 4393,
+        "failure_rate_pct": 0
+      },
+      {
+        "lanes": 2,
+        "processed": 20,
+        "registration_p50_ms": 1.718,
+        "registration_p95_ms": 2.579,
+        "queue_wait_p50_ms": 83.844,
+        "register_to_ready_p95_ms": 136.149,
+        "db_only_docs_min": 8645,
+        "failure_rate_pct": 0
+      },
+      {
+        "lanes": 4,
+        "processed": 20,
+        "registration_p50_ms": 1.814,
+        "registration_p95_ms": 2.122,
+        "queue_wait_p50_ms": 52.502,
+        "register_to_ready_p95_ms": 82.911,
+        "db_only_docs_min": 14339,
+        "failure_rate_pct": 0
+      }
+    ],
+    "asgi": [
+      {
+        "cache_entries": 0,
+        "route": "search",
+        "clients": 1,
+        "samples": 4,
+        "cold_ms": 53.482,
+        "cold_success": true,
+        "warm_requests_per_second": 31.42,
+        "warm_ms_p50_p95_p99": [
+          31.677,
+          32.112,
+          32.16
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 4,
+          "embedding": 4,
+          "vector": 4,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.314,
+            4.434,
+            4.438
+          ],
+          "embedding": [
+            18.22,
+            18.457,
+            18.488
+          ],
+          "vector": [
+            6.359,
+            6.448,
+            6.45
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 131.92,
+        "cpu_seconds": 0.0469
+      },
+      {
+        "cache_entries": 0,
+        "route": "search",
+        "clients": 5,
+        "samples": 20,
+        "cold_ms": 32.006,
+        "cold_success": true,
+        "warm_requests_per_second": 134.3,
+        "warm_ms_p50_p95_p99": [
+          35.423,
+          36.963,
+          37.428
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 20,
+          "embedding": 20,
+          "vector": 20,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.509,
+            4.734,
+            4.741
+          ],
+          "embedding": [
+            18.694,
+            18.951,
+            19.093
+          ],
+          "vector": [
+            6.516,
+            7.43,
+            7.444
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 132.66,
+        "cpu_seconds": 0.0469
+      },
+      {
+        "cache_entries": 0,
+        "route": "search",
+        "clients": 10,
+        "samples": 40,
+        "cold_ms": 31.845,
+        "cold_success": true,
+        "warm_requests_per_second": 234.11,
+        "warm_ms_p50_p95_p99": [
+          39.14,
+          42.728,
+          43.641
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 40,
+          "embedding": 40,
+          "vector": 40,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.558,
+            5.146,
+            5.185
+          ],
+          "embedding": [
+            18.811,
+            19.837,
+            20.073
+          ],
+          "vector": [
+            6.84,
+            7.938,
+            8.373
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 133.73,
+        "cpu_seconds": 0.0781
+      },
+      {
+        "cache_entries": 0,
+        "route": "search",
+        "clients": 25,
+        "samples": 100,
+        "cold_ms": 32.36,
+        "cold_success": true,
+        "warm_requests_per_second": 443.99,
+        "warm_ms_p50_p95_p99": [
+          48.57,
+          57.717,
+          60.668
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 100,
+          "embedding": 100,
+          "vector": 100,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.696,
+            5.327,
+            5.445
+          ],
+          "embedding": [
+            19.449,
+            20.279,
+            20.357
+          ],
+          "vector": [
+            6.976,
+            8.382,
+            8.955
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 136.99,
+        "cpu_seconds": 0.1094
+      },
+      {
+        "cache_entries": 0,
+        "route": "messages",
+        "clients": 1,
+        "samples": 4,
+        "cold_ms": 81.484,
+        "cold_success": true,
+        "warm_requests_per_second": 14.1,
+        "warm_ms_p50_p95_p99": [
+          67.811,
+          78.56,
+          80.053
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          50.081,
+          61.155,
+          62.655
+        ],
+        "upstream_calls": {
+          "scope": 4,
+          "embedding": 4,
+          "vector": 4,
+          "generation_ttft": 4
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.245,
+            4.444,
+            4.456
+          ],
+          "embedding": [
+            18.315,
+            18.658,
+            18.706
+          ],
+          "vector": [
+            6.204,
+            6.375,
+            6.393
+          ],
+          "generation_ttft": [
+            14.493,
+            24.506,
+            25.782
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 137.02,
+        "cpu_seconds": 0.0781
+      },
+      {
+        "cache_entries": 0,
+        "route": "messages",
+        "clients": 5,
+        "samples": 20,
+        "cold_ms": 100.724,
+        "cold_success": true,
+        "warm_requests_per_second": 66.07,
+        "warm_ms_p50_p95_p99": [
+          74.962,
+          83.514,
+          84.762
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          61.638,
+          68.647,
+          69.227
+        ],
+        "upstream_calls": {
+          "scope": 20,
+          "embedding": 20,
+          "vector": 20,
+          "generation_ttft": 20
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.354,
+            4.639,
+            4.71
+          ],
+          "embedding": [
+            18.508,
+            19.123,
+            19.127
+          ],
+          "vector": [
+            6.648,
+            7.069,
+            7.542
+          ],
+          "generation_ttft": [
+            14.702,
+            17.316,
+            17.758
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 137.07,
+        "cpu_seconds": 0.125
+      },
+      {
+        "cache_entries": 0,
+        "route": "messages",
+        "clients": 10,
+        "samples": 40,
+        "cold_ms": 80.139,
+        "cold_success": true,
+        "warm_requests_per_second": 103.08,
+        "warm_ms_p50_p95_p99": [
+          94.997,
+          103.129,
+          104.356
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          75.509,
+          80.218,
+          81.482
+        ],
+        "upstream_calls": {
+          "scope": 40,
+          "embedding": 40,
+          "vector": 40,
+          "generation_ttft": 40
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.536,
+            4.912,
+            4.938
+          ],
+          "embedding": [
+            18.717,
+            19.362,
+            19.461
+          ],
+          "vector": [
+            6.775,
+            7.573,
+            7.653
+          ],
+          "generation_ttft": [
+            22.773,
+            25.974,
+            25.993
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 137.88,
+        "cpu_seconds": 0.2031
+      },
+      {
+        "cache_entries": 0,
+        "route": "messages",
+        "clients": 25,
+        "samples": 100,
+        "cold_ms": 77.983,
+        "cold_success": true,
+        "warm_requests_per_second": 183.35,
+        "warm_ms_p50_p95_p99": [
+          127.514,
+          136.899,
+          138.943
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          102.541,
+          111.918,
+          115.142
+        ],
+        "upstream_calls": {
+          "scope": 100,
+          "embedding": 100,
+          "vector": 100,
+          "generation_ttft": 100
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.641,
+            5.181,
+            5.405
+          ],
+          "embedding": [
+            19.089,
+            20.602,
+            20.887
+          ],
+          "vector": [
+            7.078,
+            9.349,
+            9.807
+          ],
+          "generation_ttft": [
+            20.061,
+            27.152,
+            27.236
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 140.5,
+        "cpu_seconds": 0.4375
+      },
+      {
+        "cache_entries": 128,
+        "route": "search",
+        "clients": 1,
+        "samples": 4,
+        "cold_ms": 54.931,
+        "cold_success": true,
+        "warm_requests_per_second": 70.9,
+        "warm_ms_p50_p95_p99": [
+          13.983,
+          14.591,
+          14.645
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 4,
+          "embedding": 0,
+          "vector": 4,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.415,
+            4.653,
+            4.668
+          ],
+          "embedding": [],
+          "vector": [
+            6.289,
+            6.423,
+            6.434
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 131.8,
+        "cpu_seconds": 0.0156
+      },
+      {
+        "cache_entries": 128,
+        "route": "search",
+        "clients": 5,
+        "samples": 20,
+        "cold_ms": 31.923,
+        "cold_success": true,
+        "warm_requests_per_second": 259.34,
+        "warm_ms_p50_p95_p99": [
+          17.895,
+          19.353,
+          20.157
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 20,
+          "embedding": 0,
+          "vector": 20,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.699,
+            4.995,
+            5.043
+          ],
+          "embedding": [],
+          "vector": [
+            6.552,
+            7.612,
+            8.654
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 132.88,
+        "cpu_seconds": 0.0469
+      },
+      {
+        "cache_entries": 128,
+        "route": "search",
+        "clients": 10,
+        "samples": 40,
+        "cold_ms": 32.824,
+        "cold_success": true,
+        "warm_requests_per_second": 426.61,
+        "warm_ms_p50_p95_p99": [
+          19.926,
+          22.332,
+          23.72
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 40,
+          "embedding": 0,
+          "vector": 40,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            5.049,
+            5.585,
+            5.823
+          ],
+          "embedding": [],
+          "vector": [
+            6.745,
+            7.574,
+            8.295
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 133.85,
+        "cpu_seconds": 0.0469
+      },
+      {
+        "cache_entries": 128,
+        "route": "search",
+        "clients": 25,
+        "samples": 100,
+        "cold_ms": 32.063,
+        "cold_success": true,
+        "warm_requests_per_second": 593.61,
+        "warm_ms_p50_p95_p99": [
+          31.083,
+          42.283,
+          52.706
+        ],
+        "request_ttft_ms_p50_p95_p99": [],
+        "upstream_calls": {
+          "scope": 100,
+          "embedding": 0,
+          "vector": 100,
+          "generation_ttft": 0
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            5.802,
+            7.104,
+            7.286
+          ],
+          "embedding": [],
+          "vector": [
+            6.832,
+            8.31,
+            9.335
+          ],
+          "generation_ttft": []
+        },
+        "errors": 0,
+        "rss_mib": 136.84,
+        "cpu_seconds": 0.1875
+      },
+      {
+        "cache_entries": 128,
+        "route": "messages",
+        "clients": 1,
+        "samples": 4,
+        "cold_ms": 62.468,
+        "cold_success": true,
+        "warm_requests_per_second": 21.62,
+        "warm_ms_p50_p95_p99": [
+          44.441,
+          56.532,
+          57.337
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          32.506,
+          39.415,
+          40.303
+        ],
+        "upstream_calls": {
+          "scope": 4,
+          "embedding": 0,
+          "vector": 4,
+          "generation_ttft": 4
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.387,
+            4.534,
+            4.538
+          ],
+          "embedding": [],
+          "vector": [
+            6.482,
+            6.548,
+            6.55
+          ],
+          "generation_ttft": [
+            15.625,
+            23.13,
+            23.959
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 136.87,
+        "cpu_seconds": 0.0938
+      },
+      {
+        "cache_entries": 128,
+        "route": "messages",
+        "clients": 5,
+        "samples": 20,
+        "cold_ms": 80.308,
+        "cold_success": true,
+        "warm_requests_per_second": 73.72,
+        "warm_ms_p50_p95_p99": [
+          65.629,
+          69.622,
+          70.43
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          44.876,
+          48.998,
+          49.521
+        ],
+        "upstream_calls": {
+          "scope": 20,
+          "embedding": 0,
+          "vector": 20,
+          "generation_ttft": 20
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.58,
+            4.955,
+            5.005
+          ],
+          "embedding": [],
+          "vector": [
+            6.597,
+            7.412,
+            7.633
+          ],
+          "generation_ttft": [
+            19.751,
+            21.515,
+            21.568
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 136.92,
+        "cpu_seconds": 0.125
+      },
+      {
+        "cache_entries": 128,
+        "route": "messages",
+        "clients": 10,
+        "samples": 40,
+        "cold_ms": 63.726,
+        "cold_success": true,
+        "warm_requests_per_second": 113.42,
+        "warm_ms_p50_p95_p99": [
+          80.059,
+          102.026,
+          102.658
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          59.493,
+          78.912,
+          79.727
+        ],
+        "upstream_calls": {
+          "scope": 40,
+          "embedding": 0,
+          "vector": 40,
+          "generation_ttft": 40
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            4.923,
+            5.814,
+            6.113
+          ],
+          "embedding": [],
+          "vector": [
+            6.571,
+            7.418,
+            7.501
+          ],
+          "generation_ttft": [
+            23.063,
+            25.769,
+            25.8
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 137.66,
+        "cpu_seconds": 0.1562
+      },
+      {
+        "cache_entries": 128,
+        "route": "messages",
+        "clients": 25,
+        "samples": 100,
+        "cold_ms": 78.543,
+        "cold_success": true,
+        "warm_requests_per_second": 224.83,
+        "warm_ms_p50_p95_p99": [
+          98.63,
+          124.017,
+          129.159
+        ],
+        "request_ttft_ms_p50_p95_p99": [
+          81.103,
+          99.191,
+          101.155
+        ],
+        "upstream_calls": {
+          "scope": 100,
+          "embedding": 0,
+          "vector": 100,
+          "generation_ttft": 100
+        },
+        "stage_ms_p50_p95_p99": {
+          "scope": [
+            5.326,
+            6.503,
+            6.604
+          ],
+          "embedding": [],
+          "vector": [
+            6.811,
+            8.676,
+            9.37
+          ],
+          "generation_ttft": [
+            15.676,
+            19.714,
+            20.461
+          ]
+        },
+        "errors": 0,
+        "rss_mib": 140.2,
+        "cpu_seconds": 0.4062
+      }
+    ]
+  }
+}

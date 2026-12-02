@@ -1,0 +1,124 @@
+"""Atomic application reservations behind the server-only Data API."""
+
+import hashlib
+import logging
+from dataclasses import dataclass
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from app.core.backend_io import backend_client
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class QuotaDenied(Exception):
+    retry_after: int = 0
+
+
+def _item(key: str, period: int, units: int, ceiling: int) -> dict:
+    return {"key": key, "period": period, "units": units, "ceiling": ceiling}
+
+
+def _reserve(items: list[dict]) -> None:
+    try:
+        outcome = backend_client().rpc("reserve_resources", {"p_items": items}).execute().data
+    except Exception as error:
+        logger.warning("quota.unavailable error_type=%s", type(error).__name__)
+        raise QuotaDenied from error
+    if not outcome["allowed"]:
+        logger.info("quota.exhausted retry_after=%s", outcome["retry_after"])
+        raise QuotaDenied(outcome["retry_after"])
+    if outcome.get("near_limit"):
+        logger.info("quota.near_limit")
+
+
+def admit_request(operation: str, user: str, upload_bytes: int = 0) -> None:
+    if not settings.quota_enabled:
+        return
+    try:
+        owner = hashlib.sha256(user.encode()).hexdigest()
+        per_user, global_limit = settings.request_limits[operation]
+        items = [
+            _item(f"http:{operation}:all", 60, 1, global_limit),
+            _item(f"http:{operation}:{owner}", 60, 1, per_user),
+        ]
+        if upload_bytes:
+            items.append(
+                _item(
+                    f"upload:bytes:{owner}",
+                    86400,
+                    upload_bytes,
+                    settings.daily_upload_bytes_per_user,
+                )
+            )
+        _reserve(items)
+    except (QuotaDenied, KeyError) as error:
+        delay = getattr(error, "retry_after", 0)
+        if delay:
+            raise HTTPException(
+                429, "Request quota reached.", headers={"Retry-After": str(delay)}
+            ) from error
+        raise HTTPException(503, "Resource admission is temporarily unavailable.") from error
+
+
+def reserve_provider(provider: str, model: str, estimated_tokens: int) -> None:
+    if not settings.quota_enabled:
+        return
+    policy = settings.provider_free_budgets.get(f"{provider}/{model}", {})
+    keys = ("requests_per_minute", "requests_per_day", "tokens_per_minute", "tokens_per_day")
+    if not all(policy.get(k, 0) > 0 for k in keys):
+        raise QuotaDenied
+
+    def items(scope: str, limits: dict[str, int]) -> list[dict]:
+        prefix = f"ai:{provider}:{scope}"
+        return [
+            _item(prefix + ":requests", 60, 1, limits[keys[0]]),
+            _item(prefix + ":requests", 86400, 1, limits[keys[1]]),
+            _item(prefix + ":tokens", 60, max(1, estimated_tokens), limits[keys[2]]),
+            _item(prefix + ":tokens", 86400, max(1, estimated_tokens), limits[keys[3]]),
+        ]
+
+    reservation = items(model, policy)
+    aggregate = settings.provider_free_budgets.get(f"{provider}/*")
+    if aggregate is not None:
+        if not all(aggregate.get(k, 0) > 0 for k in keys):
+            raise QuotaDenied
+        reservation.extend(items("*", aggregate))
+    _reserve(reservation)
+
+
+def acquire_stream(user: str) -> str | None:
+    if not settings.quota_enabled:
+        return None
+    lease = str(uuid4())
+    try:
+        allowed = (
+            backend_client()
+            .rpc(
+                "acquire_resource_stream",
+                {
+                    "p_user": user,
+                    "p_id": lease,
+                    "p_seconds": settings.chat_deadline_seconds + 60,
+                    "p_user_limit": settings.user_active_streams,
+                    "p_global_limit": settings.global_active_streams,
+                },
+            )
+            .execute()
+            .data
+        )
+    except Exception as error:
+        raise HTTPException(503, "Stream admission is temporarily unavailable.") from error
+    if allowed is not True:
+        raise HTTPException(429, "Too many active streams.", headers={"Retry-After": "2"})
+    return lease
+
+
+def release_stream(lease: str) -> None:
+    try:
+        backend_client().table("resource_streams").delete().eq("id", lease).execute()
+    except Exception:
+        logger.warning("quota.stream_release_deferred")

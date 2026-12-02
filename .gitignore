@@ -6,20 +6,19 @@
 # Environment variables & secrets (CRITICAL)
 # --------------------------------------------------
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-.env.*.local
-.env.sync.local
+.env.*
+!.env.example
 .envrc
 *.pem
 *.key
+*.p12
+*.pfx
 
 # --------------------------------------------------
 # Node / Frontend (apps/web)
 # --------------------------------------------------
 node_modules/
+.vercel/
 .pnp
 .pnp.js
 .next/
@@ -58,10 +57,14 @@ pip-wheel-metadata/
 .nyc_output
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 .tox/
 .noseids
 .companion_devices/
+/apps/web/playwright/.auth/
+/apps/web/playwright-report/
+/apps/web/test-results/
 
 # --------------------------------------------------
 # Build artefacts
@@ -116,3 +119,6 @@ apps/api/test_*.pdf
 apps/api/rich_*.pdf
 apps/api/create_test_user_and_link.py
 apps/api/fix_data.py
+
+# Retired legacy manual test input
+/apps/api/secret.pdf

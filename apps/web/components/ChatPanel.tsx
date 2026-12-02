@@ -19,6 +19,8 @@ type Message = {
   citations?: Citation[]
 }
 
+const EMPTY_MESSAGES: Message[] = []
+
 interface ChatPanelProps {
   documentId: string
   accessToken: string
@@ -107,7 +109,8 @@ export function ChatPanel({
   onConversationCreated,
   onMessageSent,
 }: ChatPanelProps) {
-  const [messages, setMessages] = useState<Message[]>([])
+  const [thread, setThread] = useState<{ id: string; messages: Message[] }>()
+  const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
   const [autoScroll, setAutoScroll] = useState(true)
@@ -157,7 +160,6 @@ export function ChatPanel({
   useEffect(() => {
     if (!activeConversationId) {
       loadedConversationIdRef.current = null
-      setMessages([])
       return
     }
 
@@ -167,7 +169,6 @@ export function ChatPanel({
       return
     }
 
-    let isMounted = true
     const abortController = new AbortController()
 
     const fetchConversation = async () => {
@@ -178,10 +179,12 @@ export function ChatPanel({
           signal: abortController.signal,
         })
 
-        if (res.ok && isMounted) {
+        if (res.ok) {
+          const data: { messages: Message[] } = await res.json()
+          if (abortController.signal.aborted) return
           // Do NOT overwrite state if a stream is in progress.
           // The streaming handler owns the message list while isStreamingRef is true.
-          if (isStreamingRef.current) {
+          if (isStreamingRef.current && loadedConversationIdRef.current === activeConversationId) {
             console.log(
               '[CHAT_HISTORY] skipping setMessages — stream is active for conversation_id=' +
                 activeConversationId
@@ -189,7 +192,6 @@ export function ChatPanel({
             return
           }
 
-          const data = await res.json()
           const loadMs = Math.round(performance.now() - t0)
           console.log(
             `[PERF_CHAT] conversation_load_ms=${loadMs} conversation_id=${activeConversationId} ` +
@@ -197,15 +199,7 @@ export function ChatPanel({
           )
 
           loadedConversationIdRef.current = activeConversationId
-          setMessages(prev => {
-            const incoming: Message[] = data.messages || []
-            // If the client state already has more messages than the incoming server response
-            // (e.g. optimistic or streaming), do not overwrite with an older snapshot.
-            if (prev.length > incoming.length) {
-              return prev
-            }
-            return incoming
-          })
+          setThread({ id: activeConversationId, messages: data.messages || [] })
         }
       } catch (e: unknown) {
         const err = e as { name?: string }
@@ -218,7 +212,6 @@ export function ChatPanel({
     fetchConversation()
 
     return () => {
-      isMounted = false
       abortController.abort()
     }
   }, [activeConversationId, API_URL])
@@ -241,13 +234,14 @@ export function ChatPanel({
           const data = await res.json()
           const msgs: Message[] = data.messages || []
           if (msgs.length > 0) {
-            setMessages(prev => {
+            setThread(prev => {
+              if (prev?.id !== conversationId) return prev
               // Safety guard: only replace if we don't already have an assistant response with content
-              const last = prev[prev.length - 1]
+              const last = prev.messages.at(-1)
               if (last?.role === 'assistant' && last.content.trim().length > 0) {
                 return prev
               }
-              return msgs
+              return { id: conversationId, messages: msgs }
             })
             console.log(
               `[CHAT_FALLBACK] recovered ${msgs.length} messages from DB for conversation_id=${conversationId}`
@@ -308,15 +302,20 @@ export function ChatPanel({
         setIsStreaming(true)
       }
 
+      if (!currentConvoId) return
+      const streamConversationId = currentConvoId
       const userMessage = input.trim()
       setInput('')
 
       // Optimistic UI: add user message + empty assistant placeholder
-      setMessages(prev => [
-        ...prev,
-        { role: 'user', content: userMessage },
-        { role: 'assistant', content: '' },
-      ])
+      setThread(prev => ({
+        id: streamConversationId,
+        messages: [
+          ...(prev?.id === streamConversationId ? prev.messages : []),
+          { role: 'user', content: userMessage },
+          { role: 'assistant', content: '' },
+        ],
+      }))
 
       const t_send = performance.now()
       let firstChunkLogged = false
@@ -374,52 +373,45 @@ export function ChatPanel({
           const { events, remaining } = extractSseEvents(buffer)
           buffer = remaining
 
+          let text = ''
+          let citations: Message['citations']
+          let streamError: string | undefined
           for (const event of events) {
             if (event.kind === 'chunk') {
               if (!firstChunkLogged) {
-                const ttui = Math.round(performance.now() - t_send)
-                console.log(`[PERF_CHAT] first_chunk_to_ui_ms=${ttui}`)
+                console.log(`[PERF_CHAT] first_chunk_to_ui_ms=${Math.round(performance.now() - t_send)}`)
                 firstChunkLogged = true
               }
-              const token = event.content
-              assistantContent += token
-              setMessages(prev => {
-                const next = [...prev]
-                const last = next[next.length - 1]
-                if (last?.role === 'assistant') {
-                  next[next.length - 1] = { ...last, content: last.content + token }
-                } else {
-                  next.push({ role: 'assistant', content: token })
-                }
-                return next
-              })
+              text += event.content
             } else if (event.kind === 'citations') {
-              setMessages(prev => {
-                const next = [...prev]
-                const last = next[next.length - 1]
-                if (last?.role === 'assistant') {
-                  next[next.length - 1] = { ...last, citations: event.citations }
-                } else {
-                  next.push({ role: 'assistant', content: '', citations: event.citations })
-                }
-                return next
-              })
+              citations = event.citations
             } else if (event.kind === 'error') {
-              console.error('[SSE] backend error event:', event.message)
-              setMessages(prev => {
-                const next = [...prev]
-                const last = next[next.length - 1]
-                if (last?.role === 'assistant' && last.content === '') {
-                  next[next.length - 1] = { ...last, content: `⚠ ${event.message}` }
-                }
-                return next
-              })
+              streamError = event.message
               readerDone = true
               break
             } else if (event.kind === 'done') {
-              const ttotal = Math.round(performance.now() - t_send)
-              console.log(`[PERF_CHAT] stream_completed_ms=${ttotal}`)
+              console.log(`[PERF_CHAT] stream_completed_ms=${Math.round(performance.now() - t_send)}`)
             }
+          }
+          assistantContent += text
+          if (streamError) {
+            const notice = `? ${streamError}`
+            text += assistantContent ? `\n\n${notice}` : notice
+            assistantContent += notice
+            await reader.cancel().catch(() => {})
+          }
+          if (text || citations) {
+            setThread(prev => {
+              if (prev?.id !== streamConversationId) return prev
+              const next = [...prev.messages]
+              const last = next[next.length - 1]
+              if (last?.role === 'assistant') {
+                next[next.length - 1] = { ...last, content: last.content + text, citations: citations ?? last.citations }
+              } else {
+                next.push({ role: 'assistant', content: text, citations })
+              }
+              return { id: streamConversationId, messages: next }
+            })
           }
         }
 
@@ -433,8 +425,9 @@ export function ChatPanel({
       } catch (e) {
         console.error('[CHAT] stream error', e)
 
-        setMessages(prev => {
-          const next = [...prev]
+        setThread(prev => {
+          if (prev?.id !== streamConversationId) return prev
+          const next = [...prev.messages]
           const last = next[next.length - 1]
           if (last?.role === 'assistant' && last.content === '') {
             next[next.length - 1] = {
@@ -442,7 +435,7 @@ export function ChatPanel({
               content: '⚠ Something went wrong. Please try again.',
             }
           }
-          return next
+          return { id: streamConversationId, messages: next }
         })
 
         // Attempt to recover persisted content even after a client-side error

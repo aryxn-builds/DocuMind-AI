@@ -8,8 +8,10 @@ import logging
 import re
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 import time
 
+from app.core.backend_io import blocking_io
 from app.ai.gateway import gateway
 from app.ai.tracer import observe
 from app.repositories import citation_repository, conversation_repository, message_repository, document_repository, chunk_repository
@@ -32,7 +34,7 @@ class RagService:
             raise ValueError("Conversation not found or unauthorized")
 
         # 2. Persist user message
-        message_repository.create_message(
+        await blocking_io(message_repository.create_message,
             user_id=user_id,
             conversation_id=conversation_id,
             role="user",
@@ -54,9 +56,9 @@ class RagService:
             top_k=top_k_val,
             similarity_threshold=similarity_threshold_val
         )
-        search_results = retrieval_service.search(user_id, search_request)
+        search_results = await blocking_io(retrieval_service.search, user_id, search_request)
         t_search_ms = int((time.perf_counter() - t_search_start) * 1000)
-        logger.info(f"[PERF_CHAT] qdrant_search_ms={t_search_ms} query='{request.query}' document_id={request.document_id} top_k={top_k_val}")
+        logger.info(f"[PERF_CHAT] qdrant_search_ms={t_search_ms} document_id={request.document_id} top_k={top_k_val}")
 
         depth_instruction = {
             "low": "Provide a concise answer with key points only. Keep it around 100-250 words.",
@@ -87,11 +89,11 @@ class RagService:
         
         if request.document_id:
             # Always inject summary if present to maintain macro context for large documents
-            doc_summary = chunk_repository.get_document_summary(str(request.document_id), user_id)
+            doc_summary = await blocking_io(chunk_repository.get_document_summary, str(request.document_id), user_id)
             if doc_summary:
                 doc_id_str = str(request.document_id)
                 if doc_id_str not in doc_cache:
-                    doc_db = document_repository.get_document_by_id(request.document_id, user_id)
+                    doc_db = await blocking_io(document_repository.get_document_by_id, request.document_id, user_id)
                     doc_cache[doc_id_str] = doc_db.get("title", "Unknown Document") if doc_db else "Unknown Document"
                 filename = doc_cache[doc_id_str]
                 
@@ -118,7 +120,7 @@ class RagService:
             for res in search_results.results:
                 doc_id_str = str(res.document_id)
                 if doc_id_str not in doc_cache:
-                    doc_db = document_repository.get_document_by_id(res.document_id, user_id)
+                    doc_db = await blocking_io(document_repository.get_document_by_id, res.document_id, user_id)
                     doc_cache[doc_id_str] = doc_db.get("title", "Unknown Document") if doc_db else "Unknown Document"
                 filename = doc_cache[doc_id_str]
                 chunk_map[str(idx)] = {
@@ -136,7 +138,7 @@ class RagService:
                 yield {"type": "chunk", "content": msg}
                 
                 # Persist assistant message and return early
-                message_repository.create_message(
+                await blocking_io(message_repository.create_message,
                     user_id=user_id,
                     conversation_id=conversation_id,
                     role="assistant",
@@ -151,14 +153,16 @@ class RagService:
         context_text += "--- END DOCUMENT CONTEXT ---\n"
 
         # Retrieve conversation history
-        history = message_repository.list_messages_for_conversation(conversation_id, user_id)
+        history = await blocking_io(
+            message_repository.list_messages_for_conversation, conversation_id, user_id, recent_limit=10,
+        )
         
         # Update conversation timestamp and optionally the title if this is the first message
         if len(history) == 1:
             title = request.query[:40] + "..." if len(request.query) > 40 else request.query
-            conversation_repository.update_conversation_timestamp_and_title(conversation_id, user_id, title=title)
+            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id, title=title)
         else:
-            conversation_repository.update_conversation_timestamp_and_title(conversation_id, user_id)
+            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
 
         messages = [{"role": "system", "content": system_prompt + "\n" + context_text}]
         # Add recent history (e.g. last 10 messages)
@@ -176,28 +180,29 @@ class RagService:
         first_token = True
 
         try:
-            async for chunk in gateway.stream_chat(messages):
-                if first_token:
-                    t_ttft_ms = int((time.perf_counter() - t_llm_start) * 1000)
-                    logger.info(f"[PERF_CHAT] ttft_ms={t_ttft_ms} document_id={request.document_id}")
-                    first_token = False
-                provider = chunk["provider"]
-                model = chunk["model"]
-                content = chunk["content"]
-                full_response += content
-                yield {"type": "chunk", "content": content}
+            async with aclosing(gateway.stream_chat(messages)) as chunks:
+                async for chunk in chunks:
+                    if first_token:
+                        t_ttft_ms = int((time.perf_counter() - t_llm_start) * 1000)
+                        logger.info(f"[PERF_CHAT] ttft_ms={t_ttft_ms} document_id={request.document_id}")
+                        first_token = False
+                    provider = chunk["provider"]
+                    model = chunk["model"]
+                    content = chunk["content"]
+                    full_response += content
+                    yield {"type": "chunk", "content": content}
             
             t_llm_total_ms = int((time.perf_counter() - t_llm_start) * 1000)
             logger.info(f"[PERF_CHAT] llm_total_ms={t_llm_total_ms} provider={provider} model={model} length={len(full_response)}")
 
         except Exception as e:
-            logger.error(f"RAG streaming failed: {e}")
-            yield {"type": "chunk", "content": f"\n\n[System Error: Failed to generate response - {str(e)}]"}
+            logger.warning("rag.generation_failed error_type=%s", type(e).__name__)
+            yield {"error": "Generation failed. Please try again."}
             return
             
         retrieved_pages = sorted(list(set(c["search_result"].page_number for c in chunk_map.values() if getattr(c["search_result"], "page_number", None))))
         logger.info(
-            f"[CHAT_DEBUG] query='{request.query}' "
+            f"[CHAT_DEBUG] "
             f"intent={'broad' if query_analysis.is_broad else 'specific'} "
             f"page_numbers={query_analysis.page_numbers} "
             f"document_id={request.document_id} "
@@ -211,7 +216,7 @@ class RagService:
         citation_matches = set(re.findall(r"\[Source:\s*(\d+)\]", full_response, re.IGNORECASE))
 
         # 7. Persist assistant message
-        assistant_msg = message_repository.create_message(
+        assistant_msg = await blocking_io(message_repository.create_message,
             user_id=user_id,
             conversation_id=conversation_id,
             role="assistant",
@@ -230,7 +235,7 @@ class RagService:
 
             if valid_chunk_ids_to_fetch:
                 # Fetch valid chunks from DB to enforce user ownership
-                valid_chunks = chunk_repository.get_chunks_by_ids(
+                valid_chunks = await blocking_io(chunk_repository.get_chunks_by_ids,
                     chunk_ids=valid_chunk_ids_to_fetch,
                     user_id=user_id
                 )
@@ -270,7 +275,7 @@ class RagService:
                 db_citations = [
                     {k: v for k, v in c.items() if k != "filename"} for c in citations_data
                 ]
-                citation_repository.create_citations(user_id, db_citations)
+                await blocking_io(citation_repository.create_citations, user_id, db_citations)
 
                 # Format citations for frontend
                 frontend_citations = []

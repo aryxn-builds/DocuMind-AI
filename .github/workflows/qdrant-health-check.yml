@@ -1,12 +1,10 @@
 # ==============================================================
-# DocuMind AI — Qdrant Cloud Keep-Alive / Health Check
+# DocuMind AI — Qdrant Cloud Health Check
 # ==============================================================
 #
 # Purpose
 # -------
-# Sends a single lightweight, authenticated, read-only request to
-# the Qdrant Cloud cluster once per day so the cluster remains
-# active during development / testing.
+# Sends a single authenticated read when an operator diagnoses connectivity.
 #
 # What this workflow does NOT do
 # --------------------------------
@@ -28,15 +26,9 @@
 # stored in logs, source code, or artifact files.
 # ==============================================================
 
-name: Qdrant Cloud Keep-Alive
+name: Qdrant Cloud Health Check
 
 on:
-  # Run automatically once per day at 02:00 UTC.
-  # Adjust the cron expression if a different cadence is needed.
-  schedule:
-    - cron: "0 2 * * *"
-
-  # Allow manual execution from the GitHub Actions tab.
   workflow_dispatch:
 
 jobs:

@@ -1,6 +1,5 @@
 -- ==========================================================================================
 -- TEST: collection_documents RLS isolation
--- NOT LIVE VERIFIED (Supabase MCP is unauthorized)
 -- 
 -- Expected Behavior:
 -- User A collection + User B document -> INSERT rejected
@@ -9,9 +8,7 @@
 
 BEGIN;
 
--- 1. Setup mock users
--- Assuming user_a_id and user_b_id are valid UUIDs in auth.users
--- In a real pgTAP test, we would mock these or use actual seeded UUIDs.
+-- 1. Set up isolated users and documents within the rollback.
 DO $$
 DECLARE
     user_a uuid := '00000000-0000-0000-0000-000000000001';
@@ -20,8 +17,11 @@ DECLARE
     doc_b uuid := gen_random_uuid();
     col_a uuid := gen_random_uuid();
 BEGIN
-    -- Create dummy documents
-    -- Bypassing RLS by running as superuser for setup
+    INSERT INTO auth.users (id, email, raw_user_meta_data)
+    VALUES (user_a, 'collection-a@example.test', '{}'),
+           (user_b, 'collection-b@example.test', '{}');
+
+    -- Seed documents as the database test administrator.
     INSERT INTO public.documents (id, user_id, title, original_filename, file_path, file_type, file_size_bytes)
     VALUES 
         (doc_a, user_a, 'Doc A', 'doc_a.pdf', '/doc_a.pdf', 'pdf', 100),
@@ -48,7 +48,7 @@ BEGIN
         -- If we reach here, the RLS policy failed to block it
         RAISE EXCEPTION 'RLS BYPASS VULNERABILITY: User A successfully inserted User B document!';
     EXCEPTION
-        WHEN RLS_POLICY_VIOLATION OR check_violation THEN
+        WHEN insufficient_privilege THEN
             -- Expected behavior (in Supabase RLS, an insert violating WITH CHECK throws an error)
             RAISE NOTICE 'SUCCESS: RLS prevented User A from inserting User B document.';
     END;

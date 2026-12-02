@@ -57,7 +57,7 @@ class Chunker:
                     ))
                     chunk_index += 1
             else:
-                if len(content) >= self.MIN_CHUNK_CHARS:
+                if content and (len(content) >= self.MIN_CHUNK_CHARS or current_page is not None):
                     chunks.append(self._create_chunk(
                         document, chunk_index, BlockType.TEXT.value, content,
                         current_page, current_section, current_bbox, current_block_ids
@@ -67,7 +67,14 @@ class Chunker:
             current_text_buffer = ""
             current_block_ids = []
 
+        previous_page = None
         for block in document.blocks:
+            if block.page_number != previous_page:
+                # A page filter relies on each chunk containing only text from its page.
+                commit_text_buffer()
+                current_heading_prefix = ""
+                previous_page = block.page_number
+
             if block.block_type == BlockType.HEADING:
                 commit_text_buffer()
                 current_heading_prefix = block.content.strip() + "\n\n"

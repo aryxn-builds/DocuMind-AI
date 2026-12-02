@@ -14,6 +14,8 @@ Tradeoffs vs Docling:
 from __future__ import annotations
 
 import logging
+
+from app.core.config import settings
 import uuid
 
 from app.ai.adapters.base import BaseAdapter
@@ -40,10 +42,13 @@ class PdfAdapter(BaseAdapter):
         logger.info(f"[PROCESSING] pdf_adapter.parse started document_id={self.document_id}")
 
         blocks: list[DocumentBlock] = []
+        doc = None
 
         try:
             doc = fitz.open(stream=file_bytes, filetype="pdf")
             page_count = len(doc)
+            if page_count > settings.max_pages:
+                raise ValueError("PDF exceeds the configured page limit.")
             logger.info(
                 f"[PROCESSING] pdf_adapter.opened pages={page_count}"
                 f" document_id={self.document_id}"
@@ -141,14 +146,15 @@ class PdfAdapter(BaseAdapter):
                         bbox=bbox,
                     ))
 
-            doc.close()
-
         except Exception as exc:
             logger.error(
                 f"[PROCESSING] pdf_adapter.parse failed"
-                f" document_id={self.document_id} error={exc}"
+                f" document_id={self.document_id} error_type={type(exc).__name__}"
             )
-            raise RuntimeError(f"PDF parsing failed: {exc}") from exc
+            raise RuntimeError("PDF parsing failed.") from exc
+        finally:
+            if doc is not None:
+                doc.close()
 
         logger.info(
             f"[PROCESSING] pdf_adapter.parse completed document_id={self.document_id} "

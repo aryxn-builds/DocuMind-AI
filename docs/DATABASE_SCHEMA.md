@@ -1,5 +1,11 @@
 # DocuMind AI — Database Schema
 
+The Phase 2.6 [conversation scope migration](../supabase/migrations/20261202043310_constrain_conversation_document_owner.sql) adds a foreign key from `conversations(document_id,user_id)` to `documents(id,user_id)`. New links must match their owner. Unbound conversations remain valid. Document deletion clears the document link only. Existing rows are left for separately approved reconciliation. [Remediation report](PHASE_2_6_REMEDIATION_REPORT.md)
+
+**Phase 2.** `resource_windows` holds minute/day counters keyed by resource and period. `resource_streams` holds time-bounded active chat leases. `reserve_resources` locks keys in order before checking and updating the batch, `acquire_resource_stream` serializes concurrent admission, and `create_budgeted_upload` checks declared retained bytes and owner document counts before inserting a reservation. The migration is additive and grants execution and table access to the backend role. [Migration](../supabase/migrations/20261201183047_resource_admission.sql)
+
+**Phase 1 update.** The [durable migration](../supabase/migrations/20261201164249_durable_document_ingestion.sql) adds job stage, attempts, retry/lease deadline, attempt ID and update time to `processing_jobs`. Documents store a Storage object version and published vector generation. Chunk rows store their generation. `ingestion_vector_cleanup` records attempt and deletion cleanup independently of document lifetime. Partial indexes support one active job per document, eligibility, and history. Queue functions are service-role only and direct lifecycle mutations are revoked from client roles. Existing RLS policies and ready documents are preserved. See the [transaction flow](INGESTION_ARCHITECTURE.md#registration-and-processing-code) and [cutover](DEPLOYMENT.md). The v1 sections below preserve the original schema design. Hosted schema and grants still require separate verification.
+
 > **Status:** Draft v1.0
 > **Last updated:** 2026-08-15
 > **Decision key:** DECIDED · PROPOSED · OPEN DECISION

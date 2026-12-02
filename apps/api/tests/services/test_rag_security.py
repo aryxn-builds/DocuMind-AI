@@ -58,6 +58,7 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 # 1. Citation injection — LLM cannot cite an arbitrary chunk_id
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
+@patch("app.services.rag_service.document_repository")
 @patch("app.services.rag_service.chunk_repository")
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
@@ -71,6 +72,7 @@ async def test_citation_injection_rejected(
     mock_message_repo,
     mock_convo_repo,
     mock_chunk_repo,
+    mock_document_repo,
     svc: RagService,
 ):
     """
@@ -81,14 +83,16 @@ async def test_citation_injection_rejected(
     conversation_id = uuid.uuid4()
     real_chunk_id = uuid.uuid4()
     fake_chunk_id = uuid.uuid4()  # attacker / hallucinated chunk
+    doc_id = uuid.uuid4()
+    mock_document_repo.get_document_by_id.return_value = {"title": "Synthetic fixture"}
 
     mock_convo_repo.get_conversation_by_id.return_value = {"id": str(conversation_id)}
     mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response(
-        [_make_search_result(real_chunk_id, uuid.uuid4())]
+        [_make_search_result(real_chunk_id, doc_id)]
     )
-    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(uuid.uuid4())}]
+    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(doc_id)}]
     mock_chunk_repo.get_document_summary.return_value = None
 
     # LLM response cites the REAL chunk (1) AND an invented chunk (2)
@@ -102,7 +106,7 @@ async def test_citation_injection_rejected(
 
     mock_gateway.stream_chat = _mock_stream
 
-    request = RagRequest(query="test", document_id=uuid.uuid4())
+    request = RagRequest(query="test", document_id=doc_id)
     chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
 
     # Check chunks and citations
@@ -298,7 +302,7 @@ async def test_streaming_failure_no_assistant_message(
     chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
 
     # The error chunk is yielded (system error message)
-    assert any("[System Error:" in c.get("content", "") for c in chunks), (
+    assert any(c.get("error") == "Generation failed. Please try again." for c in chunks), (
         "Service should yield an error indicator"
     )
     # create_message must have been called only ONCE (for the user message);

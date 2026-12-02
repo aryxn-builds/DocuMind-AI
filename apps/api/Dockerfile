@@ -12,7 +12,11 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+ARG INSTALL_VALKEY_CLIENT=false
+COPY requirements-cache.txt .
+RUN if [ "$INSTALL_VALKEY_CLIENT" = "true" ]; then pip install --no-cache-dir -r requirements-cache.txt; fi
+
+COPY app ./app
 
 ENV PYTHONPATH=/app
 # MALLOC_ARENA_MAX limits glibc's memory pool fragmentation — good practice on all tiers.

@@ -9,10 +9,11 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from pathlib import PurePath
 
-from fastapi import BackgroundTasks, HTTPException, status
+from fastapi import HTTPException, status
 
-from app.ai.processing_orchestrator import ProcessingOrchestrator
+from app.core.config import settings
 from app.repositories import document_repository, job_repository
 from app.schemas.document import (
     ALLOWED_MIME_TYPES,
@@ -27,9 +28,6 @@ from app.schemas.document import (
 from app.services import storage_service
 
 logger = logging.getLogger(__name__)
-
-# Single instance of orchestrator for background tasks
-orchestrator = ProcessingOrchestrator()
 
 def sanitize_filename(filename: str) -> str:
     """
@@ -56,6 +54,9 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
     Validates the file request, generates a signed upload URL,
     and inserts a 'pending' document record into the database.
     """
+    if request.file_size_bytes > settings.max_file_size_mb * 1024**2:
+        raise HTTPException(413, "File exceeds the configured upload size limit.")
+
     # Validate extension and MIME type
     extension = "." + request.filename.split('.')[-1].lower() if '.' in request.filename else ""
     if extension not in ALLOWED_MIME_TYPES:
@@ -99,8 +100,10 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
             file_size_bytes=request.file_size_bytes,
             status="pending",
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error(f"Failed to insert pending document: {exc}")
+        logger.error("storage.upload_registration_failed error_type=%s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to initialize document upload.",
@@ -125,8 +128,11 @@ def get_download_url(user_id: str, document_id: uuid.UUID) -> str:
             detail="Document not found.",
         )
     
+    path = _owned_path(doc, user_id, document_id)
+    if doc["status"] == "deleting":
+        raise HTTPException(404, "Document not found.")
     try:
-        url = storage_service.generate_signed_download_url(doc["file_path"], expires_in_seconds=3600)
+        url = storage_service.generate_signed_download_url(path, expires_in_seconds=3600)
         return url
     except Exception as exc:
         raise HTTPException(
@@ -144,107 +150,78 @@ def get_document_status(user_id: str, document_id: uuid.UUID) -> DocumentStatusR
         )
 
     job = job_repository.get_job_by_document(document_id, user_id)
-    progress = 0.0
-    error_details = None
-
-    if job:
-        progress = job.get("progress") or 0.0
-        error_details = job.get("error_details")
-
     return DocumentStatusResponse(
         status=doc["status"],
-        progress=progress,
-        error_details=error_details
+        job_id=job["id"] if job else None,
+        stage=job.get("stage") if job else None,
+        progress=job.get("progress") if job else None,
+        attempts=job.get("attempts", 0) if job else 0,
+        next_retry_at=job.get("available_at") if job and job["status"] == "retrying" else None,
+        error_details=job.get("error_details") if job else None,
     )
 
-# ...
 
-def register_document(
-    user_id: str,
-    request: DocumentRegisterRequest,
-    background_tasks: BackgroundTasks
-) -> DocumentRegisterResponse:
-    """
-    Called after the client successfully uploads to Storage.
-    Verifies the file exists, updates status, and queues processing.
-    """
-    # Verify the document exists and belongs to the user
+def _owned_path(doc: dict, user_id: str, document_id: uuid.UUID) -> str:
+    path = doc["file_path"]
+    if not storage_service.is_owned_path(path, user_id, str(document_id)):
+        raise HTTPException(409, "Invalid document storage path.")
+    return path
+
+
+def _transition(result: dict, document_id: uuid.UUID) -> DocumentRegisterResponse:
+    match result["result"]:
+        case "missing":
+            raise HTTPException(404, "Document not found.")
+        case "invalid":
+            raise HTTPException(400, "File path mismatch.")
+        case "conflict":
+            raise HTTPException(409, "This document cannot make that change in its current state.")
+    return DocumentRegisterResponse(id=document_id, status=result["status"], job_id=result["job_id"])
+
+
+def register_document(user_id: str, request: DocumentRegisterRequest) -> DocumentRegisterResponse:
     doc = document_repository.get_document_by_id(request.document_id, user_id)
     if not doc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found.",
-        )
+        raise HTTPException(404, "Document not found.")
+    path = _owned_path(doc, user_id, request.document_id)
+    if path != request.file_path:
+        raise HTTPException(400, "File path mismatch.")
+    if (doc["original_filename"] != request.original_filename
+            or doc["file_type"] != request.file_type
+            or doc["file_size_bytes"] != request.file_size_bytes
+            or ALLOWED_MIME_TYPES.get(PurePath(request.original_filename).suffix.lower()) != request.file_type):
+        raise HTTPException(400, "Upload metadata does not match the reserved document.")
 
-    if doc["status"] != "pending":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Document is not pending (status: {doc['status']}).",
-        )
+    version = None
+    if doc["status"] == "pending":
+        try:
+            obj = storage_service.get_uploaded_object(path)
+        except Exception as exc:
+            raise HTTPException(503, "Document storage is temporarily unavailable.") from exc
+        if obj is None:
+            raise HTTPException(400, "File not found in storage. The upload may not have completed.")
+        metadata = obj.get("metadata") or {}
+        if metadata.get("size") != request.file_size_bytes or metadata.get("mimetype") != request.file_type:
+            raise HTTPException(400, "Stored file size or type does not match the reserved document.")
+        if request.file_size_bytes > settings.max_file_size_mb * 1024**2:
+            raise HTTPException(413, "File exceeds the configured upload size limit.")
+        version = storage_service.object_version(obj)
+        if version is None:
+            raise HTTPException(503, "Could not verify the stored file version. Retry registration.")
 
-    # Validate that the file path matches
-    if doc["file_path"] != request.file_path:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File path mismatch.",
-        )
-
-    # Check if the object actually exists in Supabase Storage
-    if not storage_service.object_exists(request.file_path):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File not found in storage. The upload may not have completed.",
-        )
-
-    # Advance document status
-    updated_doc = document_repository.update_document_status(
-        document_id=request.document_id,
-        user_id=user_id,
-        status="queued"
-    )
-    if not updated_doc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update document status.",
-        )
-
-    # Create the processing job
     try:
-        job = job_repository.insert_job(
-            document_id=request.document_id,
-            user_id=user_id,
-            job_type="ingestion",
-            status="queued"
-        )
+        result = job_repository.enqueue(request.document_id, user_id, path, request.title, version)
     except Exception as exc:
-        logger.error(f"Failed to create processing job: {exc}")
-        document_repository.update_document_status(
-            document_id=request.document_id,
-            user_id=user_id,
-            status="failed"
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Document was registered but failed to queue for processing.",
-        ) from exc
+        raise HTTPException(503, "Ingestion queue is temporarily unavailable. Retry registration.") from exc
+    return _transition(result, request.document_id)
 
-    # Dispatch to background tasks using the SYNC entry point.
-    # Starlette runs sync tasks via anyio.to_thread.run_sync — a clean thread-pool
-    # dispatch with no asyncio dependencies. This is more reliable than passing an
-    # async coroutine from a sync context, especially on Render free tier where the
-    # process lifecycle can end before a coroutine is fully awaited.
-    background_tasks.add_task(
-        orchestrator.run_as_background_task,
-        job["id"],
-        str(request.document_id),
-        user_id,
-    )
 
-    return DocumentRegisterResponse(
-        id=request.document_id,
-        status="queued",
-        job_id=uuid.UUID(job["id"]),
-    )
+def control_ingestion(user_id: str, document_id: uuid.UUID, action: str) -> DocumentRegisterResponse:
+    try:
+        result = job_repository.control(document_id, user_id, action)
+    except Exception as exc:
+        raise HTTPException(503, "Ingestion queue is temporarily unavailable.") from exc
+    return _transition(result, document_id)
 
 
 def list_documents(
@@ -263,11 +240,18 @@ def list_documents(
 
     next_cursor = None
     if len(docs_data) > limit:
-        next_cursor = docs_data[limit]["created_at"]
         docs_data = docs_data[:limit]
+        last_document = docs_data[-1]
+        next_cursor = f"{last_document['created_at']}|{last_document['id']}"
 
-    # Convert to Pydantic models
-    documents = [DocumentResponse.model_validate(doc) for doc in docs_data]
+    tracking = [doc["id"] for doc in docs_data if doc["status"] in {"processing", "retrying", "failed"}]
+    latest = job_repository.latest_statuses(user_id, tracking) if tracking else {}
+    documents = []
+    for doc in docs_data:
+        job = latest.get(doc["id"], {})
+        documents.append(DocumentResponse.model_validate(dict(
+            doc, processing_stage=job.get("stage"), processing_error=job.get("error_code"),
+        )))
 
     # TODO: 'total' is required by response model but repository does not return it.
     # Return count of this page for now.
@@ -301,19 +285,13 @@ def delete_document(user_id: str, document_id: uuid.UUID) -> None:
             detail="Document not found.",
         )
 
-    # Delete from storage first
-    # If storage deletion fails, we don't delete the DB record to avoid orphaned files.
-    if not storage_service.delete_object(doc["file_path"]):
-        # It's possible the object was already deleted, but storage_service handles that gracefully.
-        # If it returns False, it's a real failure.
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete document from storage.",
-        )
+    path = _owned_path(doc, user_id, document_id)
+    result = job_repository.control(document_id, user_id, "delete")
+    if result["result"] == "missing":
+        raise HTTPException(404, "Document not found.")
+    if not storage_service.delete_object(path):
+        raise HTTPException(503, "Storage is temporarily unavailable. Retry the deletion.")
 
-    # Delete from database
-    if not document_repository.delete_document(document_id, user_id):
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete document record.",
-        )
+    result = job_repository.control(document_id, user_id, "finish_delete")
+    if result["result"] not in ("ok", "missing"):
+        raise HTTPException(409, "Document deletion could not be completed.")

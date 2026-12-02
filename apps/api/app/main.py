@@ -2,104 +2,39 @@
 DocuMind AI — FastAPI Application Entry Point.
 """
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.ai.processing_orchestrator import run_orphan_recovery
 from app.api.v1.router import api_v1_router
 from app.core.config import settings
-from app.repositories import job_repository
+from app.core.request_timing import RequestTiming
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Orphan recovery loop
-# ---------------------------------------------------------------------------
-
-async def _orphan_recovery_loop():
-    """
-    Runs indefinitely, calling run_orphan_recovery every RECOVERY_INTERVAL_SECONDS.
-
-    This ensures that any job silently killed by OOM or SIGKILL (which bypasses
-    Python's try/except) gets marked FAILED within a bounded time window, so users
-    always see a terminal state (ready or failed) and never see infinite PROCESSING.
-    """
-    RECOVERY_INTERVAL_SECONDS = 300  # every 5 minutes
-    while True:
-        await asyncio.sleep(RECOVERY_INTERVAL_SECONDS)
-        await run_orphan_recovery()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # --- Startup ---
-    # 1. Clean up any jobs that were in-flight when the process last crashed.
+    from app.ai.gateway import gateway
+    from app.core.backend_io import blocking_io, close_backend_client
+    from app.services.retrieval_service import retrieval_service
+    from app.services.query_cache import query_cache
+
     try:
-        count = job_repository.fail_stale_jobs("Process restarted — job was orphaned.")
-        if count > 0:
-            logger.warning(
-                f"[STARTUP] Marked {count} stale job(s) as failed during startup."
-            )
-        else:
-            logger.info("[STARTUP] No stale jobs found.")
-    except Exception as e:
-        logger.error(f"[STARTUP] Failed to run stale job sweep: {e}")
-
-    # 2. Start the periodic orphan recovery background loop.
-    recovery_task = asyncio.create_task(_orphan_recovery_loop())
-    logger.info("[STARTUP] Orphan recovery loop started.")
-
-    # 3. Model availability diagnostics
-    if settings.groq_api_key:
+        yield
+    finally:
         try:
-            import groq
-            from app.ai.gateway import gateway
-            client = groq.AsyncGroq(api_key=settings.groq_api_key)
-            models = await client.models.list()
-            available_models = [m.id for m in models.data]
-            logger.info(f"[STARTUP] Groq configured model: {settings.groq_model}")
-            if settings.groq_model not in available_models:
-                fallback_candidate = None
-                if getattr(settings, "groq_fallback_model", None) in available_models:
-                    fallback_candidate = settings.groq_fallback_model
-                else:
-                    for candidate in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]:
-                        if candidate in available_models:
-                            fallback_candidate = candidate
-                            break
-
-                if fallback_candidate:
-                    logger.warning(
-                        f"[STARTUP] Configured Groq model '{settings.groq_model}' is not available. "
-                        f"Auto-switching Groq model to '{fallback_candidate}'."
-                    )
-                    gateway.groq_model = fallback_candidate
-                else:
-                    logger.warning(
-                        f"[STARTUP] Configured Groq model '{settings.groq_model}' and fallbacks are not available "
-                        f"for this API key. Available models: {available_models}. "
-                        "Disabling Groq to prevent 404 errors; defaulting to Gemini fallback."
-                    )
-                    gateway.groq_api_key = None
-            else:
-                logger.info(f"[STARTUP] Groq model '{settings.groq_model}' is available.")
-        except Exception as e:
-            logger.error(f"[STARTUP] Failed to verify Groq model availability: {e}")
-
-    yield
-
-    # --- Shutdown ---
-    recovery_task.cancel()
-    try:
-        await recovery_task
-    except asyncio.CancelledError:
-        pass
-    logger.info("[SHUTDOWN] Orphan recovery loop stopped.")
+            await gateway.close()
+        finally:
+            await blocking_io(close_backend_client)
+            await blocking_io(query_cache.close)
+            vectors = retrieval_service.qdrant_service
+            if vectors.client:
+                await blocking_io(vectors.client.close)
+                vectors.client = None
+                vectors._initialized = False
 
 
 app = FastAPI(
@@ -111,6 +46,7 @@ app = FastAPI(
     openapi_url="/openapi.json",
     lifespan=lifespan,
 )
+app.add_middleware(RequestTiming)
 
 # ---------------------------------------------------------------------------
 # CORS
@@ -121,6 +57,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
 
 # ---------------------------------------------------------------------------

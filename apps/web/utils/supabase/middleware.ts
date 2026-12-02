@@ -35,7 +35,10 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  const isRecovery = (user as any)?.amr?.some((method: any) => method.method === 'recovery')
+  const methods: unknown = user && 'amr' in user ? user.amr : undefined
+  const isRecovery = Array.isArray(methods) && methods.some((entry: unknown) =>
+    typeof entry === 'object' && entry !== null && 'method' in entry && entry.method === 'recovery'
+  )
 
   if (
     !user &&

@@ -1,5 +1,7 @@
 # DocuMind AI — Decision Log
 
+**ADR-016 · Use the existing database for admission and cache only pure query vectors.** PostgreSQL atomically accounts for reservations across replicas. Application-level windows are simple to operate on the existing free infrastructure. An optional local Valkey cache accelerates derived vectors and can fail independently. Hosted cache use requires benchmarks showing that a remote lookup saved enough work. Versioned keys fence incompatible embeddings. Always check live document scope before Qdrant retrieval. [Design and verification](PERFORMANCE.md#phase-2-bottleneck-and-verification-report)
+
 This log records major architectural and technical decisions made during the pre-implementation phase to ensure stability before scaffolding begins.
 
 ---
@@ -57,4 +59,26 @@ This log records major architectural and technical decisions made during the pre
 
 ---
 
-*This document serves as the historical record for pre-implementation architectural locks. Future major decisions should be appended here.*
+## DocuMind 2.0 architecture decision records
+
+These records originated in Phase 0. Phase 1 implements ADR-011 and ADR-012 for ingestion. The cloud rollout, broader retrieval evaluation and shared provider quotas remain design work.
+
+### ADR-011 · API and worker from one backend release
+
+**Context.** In-process dispatch couples API availability to CPU, memory, and worker lifetime. **Decision.** Add an independent worker entry point in the same backend, with a real lifecycle and a shared release. **Alternatives.** Continue in-process work or deploy separate services per stage. **Consequences.** Restart boundaries improve and operation gains a second process. Run worker-loss and API availability checks before switching. [System design](SYSTEM_DESIGN.md#modular-monolith)
+
+### ADR-012 · PostgreSQL job table and fenced leases
+
+**Context.** `processing_jobs` is already the user-visible job record. **Decision.** Integrate transactional enqueue, leases, attempt fencing, dead-letter state, and idempotent publication there. **Alternatives.** Supabase Queues/PGMQ offers visibility and archival. Redis/Celery adds a broker. **Consequences.** One source of truth and fewer services, with SQL polling and recovery responsibility. Revisit PGMQ if measured contention, retention needs, or maintenance justify it. Supersedes the proposed migration direction from DEC-001 after cutover. [Queue design](SYSTEM_DESIGN.md#durable-ingestion-and-publication)
+
+### ADR-013 · Synthetic cloud demo and local processing
+
+**Context.** Free services have cold starts, finite quotas and limited resources. Unpaid AI data handling affects privacy. **Decision.** Use an eligible free hosted profile for synthetic examples with an explicitly bounded feature set and run heavy work locally. **Alternatives.** Local-only delivery is a fallback. Hosting all workloads continuously would require assumptions that free tiers do not support. **Consequences.** The demo can degrade gracefully and local setup owns processing capacity. Verify the exact plan and terms before enabling anything. [Deployment](DEPLOYMENT.md) · [Quotas](FREE_TIER_LIMITS.md)
+
+### ADR-014 · Versioned dense/hybrid validation and cutover
+
+**Context.** A vector dimension match alone does not make embedding spaces compatible. The old evaluator overweights its known target document. **Decision.** Establish a corrected dense baseline, then stage versioned collections for local embedding and hybrid experiments. Keep evidence IDs stable and make reranking, OCR and query expansion optional. **Alternatives.** In-place re-embedding complicates recovery. A separate search service adds hosting and index consistency costs. **Consequences.** Temporary disk use increases, while validation and rollback can compare generations against the same evidence labels. [Evaluation](EVALUATION.md) · [Roadmap](UPGRADE_ROADMAP.md)
+
+### ADR-015 · Durable quota accounting and optional caching
+
+**Context.** SDK entry points and concurrent requests compete for provider and infrastructure allowances. **Decision.** Reserve capacity atomically through one PostgreSQL service before each governed operation. Keep Valkey as optional acceleration for derived values. **Alternatives.** In-memory counters reset on restart. Valkey atomic scripts can serve a later measured optimization with durable state and reconciliation. **Consequences.** Each admitted call incurs accounting cost. Shared counters preserve limits across replicas and restarts, and policy downtime closes remote inference. [Quota design](SYSTEM_DESIGN.md#quota-policy)

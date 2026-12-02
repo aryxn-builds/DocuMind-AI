@@ -1,5 +1,11 @@
 # DocuMind AI — Evaluation Framework
 
+## Phase 0 evidence and scoring corrections
+
+Use [Performance](PERFORMANCE.md) for fresh local measurements. The [archived report](BENCHMARK_REPORT.md) retains historical outputs. Treat retrieval scores as expected-document-scoped heuristics because the benchmark filters by the expected document and can count its first result without matching relevant evidence. The RAG script calls retrieval and generation directly, then times the first generation output. The answer metrics use string heuristics, including a citation marker as one signal for faithfulness. These figures do not establish corpus-wide recall, claim-level accuracy or client-to-first-content time. [Retrieval harness](../apps/api/benchmarks/benchmark_retrieval.py#L101) · [RAG harness](../apps/api/benchmarks/benchmark_rag_and_e2e.py#L145)
+
+Freeze a synthetic corpus and held-out query labels with document, page, chunk or answer spans, answerability, and allowed document scope. Score chunk recall as relevant retrieved divided by relevant available, hit rate as the fraction of queries with any relevant result, and MRR as average reciprocal rank of the first relevant result. Report page coverage on multi-page queries and claim-level evidence support after identity and source validation. A refusal should meet an expected answerability label. Log provider, model, limits, HTTP status, first content, final completion and persistence timestamps as separate events. Keep errors in the denominator, and preserve per-case outcomes with no private content.
+
 > **Status:** Draft v1.0
 > **Last updated:** 2026-08-15
 > **Decision key:** DECIDED · PROPOSED · OPEN DECISION

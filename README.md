@@ -12,7 +12,7 @@
 
 <br />
 
-DocuMind AI is a full-stack, production-ready AI workspace that allows users to upload documents (PDFs, DOCX, images) and interact with them through natural language. Built with a focus on reliability, true page-aware citations, and streaming performance, DocuMind AI ensures that every answer is grounded in your actual documents—not hallucinated.
+DocuMind AI is a full-stack workspace for uploading PDFs, DOCX files, and images, asking questions about documents, and following page-aware citations. Start with the [Phase 0 production audit](docs/PRODUCTION_AUDIT.md), [upgrade roadmap](docs/UPGRADE_ROADMAP.md), and [learning log](docs/LEARNING_LOG.md). The audit identifies the gates for a public demo.
 
 ---
 
@@ -40,7 +40,7 @@ DocuMind AI is a full-stack, production-ready AI workspace that allows users to 
 - [Evaluation & Benchmark Metrics](#evaluation--benchmark-metrics)
 - [Known Limitations](#known-limitations)
 - [Future Improvements](#future-improvements)
-- [Qdrant Cloud Keep-Alive](#qdrant-cloud-keep-alive)
+- [Qdrant Cloud Monitoring](#qdrant-cloud-monitoring)
 
 ---
 
@@ -59,14 +59,14 @@ DocuMind AI solves this by combining semantic search with strict structural meta
 - **Persistent Conversation History**: A ChatGPT-style sidebar allows you to maintain multiple ongoing conversations per document.
 - **Robust SSE Streaming**: A custom streaming parser that handles arbitrary TCP chunk boundaries without dropping tokens.
 - **Resilient AI Fallback**: Groq handles primary generation for ultra-low latency, seamlessly falling back to Google Gemini on rate limits or failures.
-- **Secure Isolation**: Supabase Row Level Security (RLS) ensures absolute data privacy across users.
+- **Tenant scope**: Supabase RLS, ownership checks, and Qdrant tenant filters form the current controls. The [security audit](docs/PRODUCTION_AUDIT.md#prioritized-findings) documents privileged operations that need hardening.
 
 ---
 
 ## Features
 
 - **Authentication**: Full signup, sign-in, forgot/reset password flows (via Supabase Auth) with password visibility toggles.
-- **Document Management**: Upload PDFs, DOCX, and images. Documents are processed asynchronously via FastAPI BackgroundTasks.
+- **Document Management**: Upload PDFs, DOCX, and images. An independent Python worker processes durable PostgreSQL jobs. [Ingestion design](docs/INGESTION_ARCHITECTURE.md)
 - **Multimodal Intelligence**: Extracts text, tables, and processes images natively via Google Gemini.
 - **ChatGPT-Style Chat**: 
   - Persistent chat history across page refreshes.
@@ -103,7 +103,7 @@ graph TD
     Supabase["Supabase<br>(Auth, Postgres DB, Storage)"]:::db
     Qdrant["Qdrant<br>(Vector Database)"]:::vector
     AIGateway["AI Gateway<br>(Groq + Gemini)"]:::ai
-    Background["FastAPI BackgroundTasks<br>(Document Processing)"]:::backend
+    Background["Python worker<br>(PostgreSQL queue consumer)"]:::backend
 
     %% Connections
     Client <-->|REST / SSE Streaming| API
@@ -111,7 +111,7 @@ graph TD
     API <-->|SQL Queries / RLS| Supabase
     API <-->|Semantic Search| Qdrant
     API <-->|LLM Generation| AIGateway
-    API -->|Offload Ingestion| Background
+    Supabase -->|Claim durable job| Background
     Background -->|Store Embeddings| Qdrant
 ```
 
@@ -123,9 +123,9 @@ Authentication is handled directly between the Client and Supabase via JWTs. The
 
 1. **Upload**: User uploads a document. The client gets a signed URL from Supabase and uploads the file directly to Storage.
 2. **Registration**: The frontend registers the document with the FastAPI backend.
-3. **Processing**: FastAPI hands the processing off to a `BackgroundTask`.
+3. **Processing**: FastAPI atomically queues the upload. A separate Python worker claims it.
 4. **Chunking**: The document is parsed (PyMuPDF/python-docx), and text/images are chunked.
-5. **Embedding**: `BAAI/bge-small-en-v1.5` generates embeddings.
+5. **Embedding**: Gemini `gemini-embedding-2` generates 768-dimensional embeddings.
 6. **Storage**: Vectors are pushed to Qdrant (tagged with `user_id` and `document_id`).
 7. **Querying**: User asks a question in the chat UI.
 8. **Routing**: The backend `QueryRouter` classifies the intent (e.g., `PAGE_QUERY`).
@@ -143,7 +143,7 @@ sequenceDiagram
     participant NextJS as Next.js (Client)
     participant Supabase as Supabase (Auth/Storage/DB)
     participant FastAPI as FastAPI (Backend)
-    participant BG as Background Task
+    participant BG as Ingestion worker
     participant Qdrant as Qdrant (Vector DB)
     participant LLM as AI Gateway (Groq/Gemini)
 
@@ -153,10 +153,10 @@ sequenceDiagram
         User->>NextJS: Uploads Document
         NextJS->>Supabase: Direct Upload to Storage Bucket
         NextJS->>FastAPI: Register Document Metadata
-        FastAPI->>Supabase: Save to 'documents' table
-        FastAPI-->>BG: Spawn parsing job
+        FastAPI->>Supabase: Accept upload and insert one job
+        BG->>Supabase: Claim job and acquire lease
         BG->>BG: Parse & Chunk (PyMuPDF)
-        BG->>BG: Generate Embeddings (BGE-small)
+        BG->>BG: Generate Embeddings (Gemini)
         BG->>Qdrant: Store Vectors + Metadata
     end
 
@@ -203,13 +203,7 @@ DocuMind AI utilizes a persistent, ChatGPT-style conversation model:
 
 ## AI Gateway
 
-To guarantee uptime and minimize latency, DocuMind implements a custom `AIGateway` (`app.ai.gateway`). 
-
-- **Primary Provider**: **Groq** (`qwen/qwen3.6-27b`) for ultra-fast text inference.
-- **Primary Fallback**: **Google Gemini** (`gemini-3.5-flash`) takes over seamlessly if Groq hits rate limits (HTTP 429), goes offline (HTTP 503), or if the query requires multimodal vision context.
-- **Secondary Fallback**: If `gemini-3.5-flash` fails, it cascades to `gemini-3.6-flash`.
-
-The gateway is built with asynchronous Python, specifically catching `Event loop is closed` errors and re-instantiating clients to ensure long-running workers never hang.
+The text gateway uses configured Groq and Gemini models and attempts fallback on eligible failures. Embedding and vision use separate Gemini clients. Model availability and quota vary by account. See [AI architecture](docs/AI_ARCHITECTURE.md) and [free-tier limits](docs/FREE_TIER_LIMITS.md).
 
 ---
 
@@ -225,7 +219,7 @@ TCP chunks do not respect application-level message boundaries. Our parser maint
 
 DocuMind AI employs strict security isolation:
 - **Supabase Authentication**: Secure JWT generation and session management.
-- **Supabase RLS**: PostgreSQL Row Level Security guarantees that users can only `SELECT`, `INSERT`, `UPDATE`, or `DELETE` documents, conversations, and messages where `user_id == auth.uid()`.
+- **Supabase RLS**: Checked-in policies scope direct row access. Backend service-role calls and relationships also require explicit ownership checks. See [security audit](docs/PRODUCTION_AUDIT.md#prioritized-findings).
 - **Backend Authorization**: The FastAPI backend validates the Supabase JWT on every request via dependency injection (`get_current_user`).
 - **Qdrant Filtering**: Qdrant does *not* support database-level RLS. Therefore, the FastAPI backend strictly enforces a `Must(FieldCondition(key="user_id", match=MatchValue(value=current_user.id)))` filter on *every single* vector search.
 - **Secrets Management**: All keys are loaded via `pydantic-settings` from environment variables.
@@ -280,8 +274,8 @@ DocuMind AI/
 Key FastAPI endpoints:
 - **Auth**: Handled by Supabase SDK natively on the frontend.
 - **Documents**:
-  - `POST /api/v1/documents` - Register a newly uploaded document.
-  - `GET /api/v1/documents/{id}` - Fetch document status.
+  - `POST /api/v1/documents/register` - Register a newly uploaded document.
+  - `GET /api/v1/documents/{id}/status` - Fetch document status.
 - **Conversations**:
   - `POST /api/v1/conversations` - Create a new chat thread.
   - `GET /api/v1/conversations/{id}` - Load chat history.
@@ -298,8 +292,8 @@ Key FastAPI endpoints:
 | **Backend API** | FastAPI 0.115+, Python 3.11+ |
 | **Database** | PostgreSQL (Supabase) |
 | **Vector DB** | Qdrant 1.9.0+ |
-| **AI Generation** | Groq (`qwen/qwen3.6-27b`), Gemini (`gemini-3.5-flash`) |
-| **AI Embeddings** | `BAAI/bge-small-en-v1.5` |
+| **AI Generation** | Configurable Groq and Gemini models |
+| **AI Embeddings** | Gemini `gemini-embedding-2` (768 dimensions) |
 | **Auth & Storage**| Supabase Auth, Supabase Storage |
 | **Deployment** | Docker |
 
@@ -382,146 +376,29 @@ npm run build
 
 ## Production & Deployment
 
-- **Frontend**: Deployable to Vercel via standard Next.js build presets. Ensure all `NEXT_PUBLIC_` variables are set in the Vercel dashboard.
-- **Backend**: Containerize using Docker and deploy to Render, AWS ECS, or Google Cloud Run. Ensure `Uvicorn` workers are configured appropriately for production traffic.
-- **Infrastructure**: Use managed Supabase for PostgreSQL/Auth/Storage and managed Qdrant Cloud for the vector database.
-- **Auth Configuration**: Ensure your production frontend URL is added to the Supabase Auth "Redirect URLs" dashboard.
+The checkout has a shared backend image and a Compose profile for the API, worker and Qdrant. The [proposed profiles](docs/DEPLOYMENT.md) use local infrastructure for worker and scalability experiments and verified free hosting for an eligible synthetic portfolio demo. See [provider limits](docs/FREE_TIER_LIMITS.md) and [recovery](docs/RUNBOOK.md).
 
 ---
 
 ## Performance Engineering
 
-- **SSE Buffering**: The frontend parsing loop prevents React re-renders on malformed TCP chunks, significantly reducing main-thread CPU load during fast generations.
-- **AI Gateway Fast-Fails**: The AI gateway identifies non-recoverable HTTP 400 errors immediately, skipping retry loops to fail fast and fall back to secondary providers instantly.
-- **N+1 Query Elimination**: Citations are fetched and embedded directly via PostgreSQL relationships, rather than looping individual lookups.
-- **Event-Loop Safety**: Asynchronous Gemini clients are rigorously managed to prevent `Event loop is closed` fatal crashes under high concurrency.
-
----
+Phase 0 measured PDF parse/chunk and the in-process liveness route. See the [baseline](docs/PERFORMANCE.md), [evaluation protocol](docs/EVALUATION.md), and [scalability plan](docs/SCALABILITY.md).
 
 ## Evaluation & Benchmark Metrics
 
-To ensure strict production credibility, DocuMind AI was evaluated under controlled, reproducible conditions using a **20-document enterprise dataset (209 pages, 218 chunks)** and a **50-query ground-truth labeled test suite**.
-
-Every metric below is strictly measured from automated benchmark runs—never estimated or assumed. For the complete 21-part performance engineering report, raw command traces, and mathematical formulations, refer to [`docs/BENCHMARK_REPORT.md`](docs/BENCHMARK_REPORT.md).
-
-### Empirical Results Summary
-
-| Category | Metric | Measured Result | Sample Size | Measurement Method |
-| :--- | :--- | ---: | :--- | :--- |
-| **E2E Serving** | **Median Time-To-First-Token (TTFT)** | **205 ms** | 35 live RAG streams | SSE Chunk Timestamp Audit |
-| **E2E Serving** | **Median End-to-End Latency** | **1.78 s** | 35 live RAG streams | End-to-End Benchmark Timer |
-| **Retrieval** | **Recall@5** | **77.78%** | 45 in-scope queries | Ground-Truth Labeled Retrieval |
-| **Retrieval** | **Mean Reciprocal Rank (MRR)** | **0.5958** | 45 in-scope queries | Ground-Truth Ranking Evaluation |
-| **Retrieval** | **Hit Rate@5** | **77.78%** | 45 in-scope queries | Expected Chunk Presence in Top-5 |
-| **Retrieval** | **Median Retrieval Latency** | **1,037.58 ms** | 50 queries | Gemini Embedding + Qdrant Search |
-| **Vector DB** | **Top-5 Vector Search Latency** | **399.45 ms** | Qdrant Cloud (sa-east-1) | Direct Cluster Query Client |
-| **RAG Quality** | **Context Faithfulness** | **92.86%** | 35 live queries | Labeled Ground-Truth Evaluation |
-| **RAG Quality** | **Inline Citation Rate** | **85.71%** | 35 live queries | Source Verification Heuristic |
-| **RAG Quality** | **Out-of-Scope Refusal Accuracy** | **100.00%** | Negative control probes | Hallucination Prevention Check |
-| **Ingestion** | **Median Document Ingestion Time** | **5.60 s** | 20 documents | Parsing + Chunking + Indexing |
-| **Ingestion** | **Ingestion Throughput** | **0.96 pgs/sec** | 209 pages | Single-Worker Pipeline |
-| **API Serving** | **FastAPI Liveness Throughput** | **2,981.67 rps** | 50 requests @ C=5 | Async ASGI Concurrency Benchmark |
-| **Footprint** | **Peak Memory Footprint (RSS)** | **103.74 MB** | Peak pipeline load | OS Process Profiling (`psutil`) |
-
-### Automated Benchmark Suite
-
-All benchmark scripts are fully automated and output machine-readable JSON:
-```bash
-# Ingestion performance (PyMuPDF parsing, sliding chunking, Gemini embeddings, Qdrant upsert)
-python apps/api/benchmarks/benchmark_ingestion.py
-
-# Retrieval quality & ranking (Recall@K, Precision@K, MRR, Hit Rate across 50 queries)
-python apps/api/benchmarks/benchmark_retrieval.py
-
-# End-to-end streaming latency & RAG quality (TTFT, total latency, faithfulness, citations)
-python apps/api/benchmarks/benchmark_rag_and_e2e.py
-
-# Multi-tier LLM router & failover resilience
-python apps/api/benchmarks/benchmark_llm_routing.py
-
-# FastAPI concurrency & throughput (concurrency levels 1, 5, 10)
-python apps/api/benchmarks/benchmark_api_concurrency.py
-
-# Vector DB query latency scaling (K=1..50) & process memory (RSS/VMS)
-python apps/api/benchmarks/benchmark_resources_and_db.py
-```
+The [archived benchmark report](docs/BENCHMARK_REPORT.md) and [raw outputs](apps/api/benchmarks/results/) retain the historical results. The historical retrieval and answer scoring use heuristics, and the first-token timer starts at generation. The cloud-oriented runners can write state or use model quota. Review their inputs and isolate their credentials before running them. [Evaluation corrections](docs/EVALUATION.md#phase-0-evidence-and-scoring-corrections)
 
 ## Known Limitations
 
-- **Background Jobs**: Currently utilizes FastAPI `BackgroundTasks`. If the backend process crashes or restarts (common on free-tier hosts like Render), pending document ingestions will be lost.
-- **Vector Search Context Limits**: Extremely massive documents may exceed the context window if the `DOCUMENT_SUMMARY` heuristic pulls too many chunks.
-
----
+Ingestion depends on a separately running worker. Provider-wide budgets are incomplete and deployed service capacity remains unmeasured. See the [prioritized audit](docs/PRODUCTION_AUDIT.md#prioritized-findings).
 
 ## Future Improvements
 
-- **Dedicated Worker Queue**: Migrate FastAPI `BackgroundTasks` to Celery or RQ with Redis to ensure ingestion durability.
-- **Advanced Reranking**: Implement Cohere or mixedbread-ai rerankers after the initial Qdrant retrieval step to boost citation accuracy.
-- **Hybrid Search**: Combine BM25 keyword search with Qdrant dense vectors for exact-match term queries (e.g., serial numbers).
-- **Observability**: Complete the Langfuse integration for tracing LLM latency and prompt evaluation.
+The [roadmap](docs/UPGRADE_ROADMAP.md) defines phases, acceptance tests, rollbacks and review gates. See the [target system design](docs/SYSTEM_DESIGN.md), [architecture decisions](docs/DECISION_LOG.md#documind-20-architecture-decision-records), and [learning log](docs/LEARNING_LOG.md).
 
----
+## Qdrant Cloud Monitoring
 
-## Qdrant Cloud Keep-Alive
-
-### Why it exists
-
-Qdrant's free-tier clusters may be automatically suspended after a period of inactivity.
-To prevent the cluster from going offline during active development and testing, this project
-includes a lightweight GitHub Actions workflow that sends a periodic, authenticated, **read-only**
-request to the cluster.
-
-### How it works
-
-The workflow runs **once per day at 02:00 UTC** via GitHub Actions and executes
-`scripts/qdrant_health_check.py`.
-
-The script:
-- Reads `QDRANT_URL` and `QDRANT_API_KEY` exclusively from environment variables.
-- Connects to Qdrant using the official `qdrant-client` library (already a project dependency).
-- Calls `client.get_collections()` — a single authenticated read that proves the cluster is
-  reachable without creating, modifying, or deleting any collections, vectors, or user data.
-- Exits `0` on success and non-zero on any failure, so GitHub Actions marks the run as failed
-  if the cluster is unreachable.
-
-The workflow does **not** start the FastAPI backend, build the frontend, run tests, or interact
-with any other infrastructure. It depends only on the Qdrant cluster being reachable.
-
-### Required GitHub Repository Secrets
-
-Add the following two secrets to your repository:
-
-**GitHub → Repository → Settings → Secrets and variables → Actions → New repository secret**
-
-| Secret name | Value |
-|---|---|
-| `QDRANT_URL` | Your Qdrant Cloud cluster URL (e.g. `https://xyz.qdrant.io:6333`) |
-| `QDRANT_API_KEY` | Your Qdrant REST API key from the Qdrant Cloud dashboard |
-
-> **Important**: Never commit actual credentials to this repository.
-> The workflow reads values exclusively from GitHub Secrets at runtime.
-
-### How to manually trigger the workflow
-
-1. Go to your repository on GitHub.
-2. Click the **Actions** tab.
-3. Select **Qdrant Cloud Keep-Alive** from the left sidebar.
-4. Click **Run workflow** → **Run workflow**.
-
-### How to verify a run succeeded
-
-1. Open the **Actions** tab on GitHub.
-2. Find the latest **Qdrant Cloud Keep-Alive** run.
-3. Open the **Qdrant Health Check** job.
-4. Expand the **Run Qdrant health check** step.
-5. Confirm the output contains:
-   ```
-   Qdrant health check started
-   Connecting to Qdrant cluster at <your-host> ...
-   Qdrant connection successful. Collections visible: N
-   Qdrant health check completed successfully
-   ```
-6. The step should exit with code `0` and the job should show a green checkmark.
+The checked-in [workflow](.github/workflows/qdrant-health-check.yml) makes a manual authenticated read to diagnose Qdrant connectivity. Free-tier pauses are part of expected demo operation. See the [monitoring rules](docs/AGENTS.md#health-monitoring-rules) and [provider limits](docs/FREE_TIER_LIMITS.md).
 
 ---
 

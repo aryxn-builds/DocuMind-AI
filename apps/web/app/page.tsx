@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { FileText, Search, Shield, Zap, CheckCircle2, MessageSquare, Database, ArrowRight } from 'lucide-react'
+import { FileText, Search, Shield, CheckCircle2, MessageSquare, Database, ArrowRight } from 'lucide-react'
 import { createClient } from '@/utils/supabase/server'
 
 export default async function HomePage() {

@@ -1,46 +1,44 @@
 import logging
 
-from supabase import Client, create_client
+from supabase import Client
 
 from app.ai.models import Chunk
-from app.core.config import settings
+from app.core.backend_io import backend_client
 
 logger = logging.getLogger(__name__)
 
 TABLE = "document_chunks"
 
 def _client() -> Client:
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
-def insert_chunks(chunks: list[Chunk]):
-    if not chunks:
-        return
-
-    records = []
-    for chunk in chunks:
-        records.append({
+def chunk_records(chunks: list[Chunk]) -> list[dict]:
+    return [
+        {
             "id": chunk.chunk_id,
-            "document_id": chunk.document_id,
-            "user_id": chunk.user_id,
             "chunk_index": chunk.chunk_index,
             "content_preview": chunk.content_preview,
             "chunk_type": chunk.chunk_type,
             "page_number": chunk.page_number,
-            "qdrant_point_id": chunk.chunk_id,
             "position_metadata": {
                 "section_path": chunk.section_path,
                 "bbox": chunk.bbox.__dict__ if chunk.bbox else None,
                 "table_data": chunk.table_data,
-            }
-        })
+            },
+        }
+        for chunk in chunks
+    ]
 
-    try:
-        # In production, we'd batch these for very large documents.
-        # For Phase 8 MVP, we do it in one shot.
+
+def insert_chunks(chunks: list[Chunk]) -> None:
+    """Legacy benchmark entry point for direct insertion of synthetic chunks."""
+    if chunks:
+        records = chunk_records(chunks)
+        for chunk, record in zip(chunks, records, strict=True):
+            record.update(document_id=chunk.document_id, user_id=chunk.user_id,
+                          qdrant_point_id=chunk.chunk_id)
         _client().table(TABLE).insert(records).execute()
-    except Exception as e:
-        logger.error(f"Failed to insert chunks into {TABLE}: {e}")
-        raise
+
 
 def delete_by_document(document_id: str, user_id: str):
     """
@@ -75,7 +73,16 @@ def get_document_summary(document_id: str, user_id: str) -> dict | None:
     Fetches the hierarchical document summary chunk if it exists.
     """
     try:
-        res = _client().table(TABLE).select("*").eq("document_id", document_id).eq("user_id", user_id).eq("chunk_type", "document_summary").limit(1).execute()
+        client = _client()
+        doc = (client.table("documents").select("ingestion_generation").eq("id", document_id)
+               .eq("user_id", user_id).eq("status", "ready").limit(1).execute().data)
+        if not doc:
+            return None
+        query = (client.table(TABLE).select("*").eq("document_id", document_id)
+                 .eq("user_id", user_id).eq("chunk_type", "document_summary"))
+        generation = doc[0]["ingestion_generation"]
+        query = query.eq("ingestion_generation", generation) if generation else query.is_("ingestion_generation", "null")
+        res = query.limit(1).execute()
         return res.data[0] if res.data else None
     except Exception as e:
         logger.error(f"Failed to fetch document summary: {e}")

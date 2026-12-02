@@ -4,7 +4,7 @@ DocuMind AI — Documents Endpoints.
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.core.security import get_current_user
 from app.repositories import document_repository, job_repository
@@ -18,6 +18,7 @@ from app.schemas.document import (
     SignedUrlResponse,
 )
 from app.services import document_service
+from app.services.quota_service import admit_request
 
 router = APIRouter()
 
@@ -67,7 +68,8 @@ def get_document_debug_status(
         "document_created_at": doc.get("created_at"),
         "document_title": doc.get("title"),
         "document_file_type": doc.get("file_type"),
-        "document_file_path": doc.get("file_path"),
+        "job_stage": job.get("stage") if job else None,
+        "job_attempts": job.get("attempts") if job else None,
         "job_id": job.get("id") if job else None,
         "job_status": job.get("status") if job else None,
         "job_created_at": job.get("created_at") if job else None,
@@ -93,6 +95,7 @@ def get_signed_url(
     The response includes the `file_path` you must use when uploading, as well as the
     `document_id` to use during the registration step.
     """
+    admit_request("upload", user_id, request.file_size_bytes)
     return document_service.get_upload_url(user_id=user_id, request=request)
 
 
@@ -102,24 +105,24 @@ def get_signed_url(
     status_code=status.HTTP_201_CREATED,
     summary="Register a successfully uploaded document",
 )
-async def register_document(
+def register_document(
     request: DocumentRegisterRequest,
-    background_tasks: BackgroundTasks,
     user_id: str = Depends(get_current_user),
 ):
-    """
-    Called after the client has successfully uploaded the file to the signed URL.
-    This endpoint verifies the upload and queues the processing job.
+    """Verify the upload and durably register one ingestion job."""
+    admit_request("register", user_id)
+    return document_service.register_document(user_id=user_id, request=request)
 
-    The processing job runs as a sync background task (via Starlette's
-    anyio thread pool), not as an async coroutine. This is intentional —
-    it is more reliable on Render's free tier where async coroutines
-    can be silently dropped if the process lifecycle ends between the
-    HTTP response and the task completion.
-    """
-    return document_service.register_document(
-        user_id=user_id, request=request, background_tasks=background_tasks
-    )
+
+@router.post("/{document_id}/retry", response_model=DocumentRegisterResponse)
+def retry_document(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
+    admit_request("retry", user_id)
+    return document_service.control_ingestion(user_id, document_id, "retry")
+
+
+@router.post("/{document_id}/cancel", response_model=DocumentRegisterResponse)
+def cancel_ingestion(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
+    return document_service.control_ingestion(user_id, document_id, "cancel")
 
 
 @router.get(

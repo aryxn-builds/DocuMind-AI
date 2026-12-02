@@ -77,6 +77,7 @@ def test_get_me_invalid_token():
 @patch("app.core.security.settings")
 def test_valid_es256_token(mock_settings, mock_jwks_client):
     mock_settings.supabase_url = "https://mock.supabase.co"
+    mock_settings.supabase_jwt_issuer = None
     mock_jwks_client.get_signing_key_from_jwt.return_value = create_mock_jwk(ec_public_key, "ES256")
     token = generate_token(ec_private_key, "ES256")
     response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
@@ -86,8 +87,20 @@ def test_valid_es256_token(mock_settings, mock_jwks_client):
 @patch("app.core.security.settings")
 def test_valid_rs256_token(mock_settings, mock_jwks_client):
     mock_settings.supabase_url = "https://mock.supabase.co"
+    mock_settings.supabase_jwt_issuer = None
     mock_jwks_client.get_signing_key_from_jwt.return_value = create_mock_jwk(rsa_public_key, "RS256")
     token = generate_token(rsa_private_key, "RS256")
+    response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+
+
+@patch("app.core.security.jwks_client")
+@patch("app.core.security.settings")
+def test_local_issuer_can_differ_from_backend_jwks_address(mock_settings, mock_jwks_client):
+    mock_settings.supabase_url = "http://host.docker.internal:54321"
+    mock_settings.supabase_jwt_issuer = "http://127.0.0.1:54321/auth/v1"
+    mock_jwks_client.get_signing_key_from_jwt.return_value = create_mock_jwk(ec_public_key, "ES256")
+    token = generate_token(ec_private_key, "ES256", {"iss": mock_settings.supabase_jwt_issuer})
     response = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
 

@@ -1,11 +1,5 @@
 # DocuMind AI — Security Architecture
 
-> **Status:** Draft v1.0
-> **Last updated:** 2026-08-15
-> **Decision key:** DECIDED · PROPOSED · OPEN DECISION
-
----
-
 ## 1. Security Principles
 
 1. **Defense in depth.** No single layer is trusted alone. Authorization is enforced at every boundary: frontend, API, database, storage, and vector search.

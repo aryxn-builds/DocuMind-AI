@@ -1,5 +1,7 @@
 # DocuMind AI — Production Performance & Evaluation Benchmark Audit Report
 
+> Historical report retained with its original claims. The December 2026 audit found expected-document filtering and permissive relevance scoring, direct-provider timing, and heuristic answer scoring. Use the [Phase 0 baseline](PERFORMANCE.md) and [evaluation corrections](EVALUATION.md#phase-0-evidence-and-scoring-corrections) when interpreting the figures or comparing future runs.
+
 **Lead ML / GenAI Performance Auditor:** Senior ML/GenAI Performance Engineer  
 **Date of Audit:** September 19, 2026  
 **Target Repository:** `DocuMind AI` (FastAPI backend + Next.js App Router frontend)  

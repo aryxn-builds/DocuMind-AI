@@ -1,5 +1,20 @@
 # DocuMind AI — AI Architecture
 
+## Proposed pipeline changes
+
+| Component | What changes and why | Trade-off and fallback |
+| --- | --- | --- |
+| **FastEmbed and ONNX Runtime** | A small embedding model converts text into vectors locally using ONNX Runtime for CPU inference. Use the same pinned model and preprocessing for indexing and queries. Store model and dimensions with each collection generation. [FastEmbed](https://github.com/qdrant/fastembed) | Avoids remote quotas and disclosure while consuming host CPU and memory. Compare the existing dense adapter on synthetic data. Retain the verified index and matching encoder if local quality or cost is insufficient. |
+| **BM25 and reciprocal rank fusion** | Dense search finds semantic relationships. BM25 weights exact terms using term frequency, rarity, and length normalization. Apply identical authorized filters to each result list. RRF adds `1 / (k + rank)` from each list for a shared item. Start with Qdrant sparse search and use PostgreSQL lexical search as an alternative. [Qdrant hybrid queries](https://qdrant.tech/documentation/search/hybrid-queries/) | Sparse indexing adds storage and latency. Maintain the existing dense path as a baseline and fallback and test both lexical and semantic workloads. |
+| **Conditional cross-encoder** | Score each query and candidate jointly with a small open-source relevance model after fast retrieval. Cap the shortlist and rerank only where justified by evidence. | Joint scoring is slower and can reduce page coverage. Run locally and return fused candidates when the optional model is unavailable. |
+| **Structure and token-aware chunking** | Split within pages using headings, paragraphs and tables under a token budget. Index focused child chunks and expand to parent context when useful. Retain source pages and bounding boxes at span level. | Better context control requires new metadata and reindexing. Compare with character chunking and retain prior chunks for old citations and rollback. |
+| **Selective OCR and multimodal extraction** | Detect pages with insufficient extracted text, then OCR eligible regions locally. Capture coordinates and enrich meaningful images or tables within a separate budget. Evaluate a small OCR engine before adopting heavier parsing. | Scan and language quality vary. Bound raster size and CPU time, record partial extraction, and keep text-only processing available for unaffected pages. |
+| **Bounded complex-query RAG** | Retrieve once for straightforward questions and allow a small fixed number of read-only retrieval refinements across authorized documents or pages. Validate evidence before publishing factual claims and structured fields. | Additional steps spend latency and tokens. Reuse authorization and quota on each step. On timeout, provide a partial-evidence response or abstain and keep the single-step path available. |
+
+Expected touchpoints include `embedding_service.py`, `qdrant_service.py`, `chunker.py`, the adapter factory, `retrieval_service.py`, `rag_service.py`, chat schemas and tests, plus versioned index and chunk metadata. Multi-document chat adds explicit authorized scope. Evidence highlights use persisted source positions. Structured extraction adds field-level evidence validation. [Acceptance gates](UPGRADE_ROADMAP.md)
+
+## Historical v1 AI design
+
 > **Status:** Draft v1.0
 > **Last updated:** 2026-08-15
 > **Decision key:** DECIDED · PROPOSED · OPEN DECISION

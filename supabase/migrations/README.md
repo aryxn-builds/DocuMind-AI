@@ -4,9 +4,7 @@ Database migrations for DocuMind AI.
 
 ## Status
 
-**No migrations created yet.**
-
-Migrations will be added during the **database implementation phase** when the application schema is ready to be applied to a Supabase project.
+Migrations run in timestamp order. The [durable ingestion migration](20261201164249_durable_document_ingestion.sql) requires old in-process callbacks to be stopped before cutover. See [schema](../../docs/DATABASE_SCHEMA.md) and [deployment and rollback](../../docs/DEPLOYMENT.md#cutover-rollback-and-recovery).
 
 ## Schema Reference
 

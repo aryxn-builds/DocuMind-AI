@@ -1,9 +1,22 @@
 import uuid
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from app.ai.embedding_service import GEMINI_EMBEDDING_MODEL, EmbeddingService
 from app.ai.models import Chunk
+
+
+@pytest.fixture(autouse=True)
+def fake_embedding_client(monkeypatch):
+    def embed_content(*, model, contents, config):
+        assert model == GEMINI_EMBEDDING_MODEL
+        return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.1] * 768) for _ in contents])
+
+    monkeypatch.setattr(EmbeddingService, "_get_client", lambda _: Mock(
+        models=SimpleNamespace(embed_content=embed_content),
+    ))
 
 
 def test_embedding_model_name_is_correct():

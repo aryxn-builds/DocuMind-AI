@@ -52,6 +52,8 @@ class MessageResponse(BaseModel):
 # Conversations
 # ===========================================================================
 class ConversationCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
     title: str | None = Field(default=None, max_length=500)
     document_id: uuid.UUID | None = Field(
         default=None,
@@ -98,6 +100,8 @@ class SearchResponse(BaseModel):
 # RAG (Retrieval-Augmented Generation)
 # ===========================================================================
 class RagRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     query: str = Field(..., min_length=1, description="User question")
     document_id: uuid.UUID | None = Field(default=None, description="Optional document filter for single-doc chat")
     answer_depth: Literal["low", "medium", "high"] = Field(default="medium", description="Desired answer depth")

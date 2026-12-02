@@ -1,5 +1,26 @@
 # DocuMind AI — System Architecture
 
+## Phase 2 performance path
+
+```mermaid
+flowchart LR
+  Browser -->|JWT and request| Admission[FastAPI stream slot]
+  Admission --> Ledger[(PostgreSQL admission)]
+  Admission --> RAG
+  RAG -->|bounded thread| Scope[Current document scope]
+  Scope --> Cache[Query vector cache]
+  Cache -->|miss| Embed[Existing Gemini model]
+  Cache --> Qdrant
+  RAG --> Gateway[Groq or Gemini]
+  Gateway --> Ledger
+  Embed --> Ledger
+  Gateway -->|SSE frames| Browser
+```
+
+PostgreSQL governs enabled distributed quotas. Cache results cannot authorize document access. The worker continues to claim Phase 1 jobs independently. See [performance report](PERFORMANCE.md#phase-2-bottleneck-and-verification-report) and [deployment](DEPLOYMENT.md).
+
+**Phase 1 update.** FastAPI produces durable PostgreSQL ingestion jobs, and the independent Python worker processes them from the same backend package. `/ready` still returns a static response. Compose has an optional API and worker profile. See the [implemented ingestion design](INGESTION_ARCHITECTURE.md), [deployment](DEPLOYMENT.md) and [historical Phase 0 audit](PRODUCTION_AUDIT.md#implemented-request-flows). The sections below retain the v1 design for reference.
+
 > **Status:** Draft v1.0
 > **Last updated:** 2026-08-15
 > **Decision key:** DECIDED · PROPOSED · OPEN DECISION

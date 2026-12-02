@@ -37,7 +37,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
 
         # Audience and Issuer based on Supabase documentation and user spec
         base_url = settings.supabase_url.rstrip("/")
-        expected_issuer = f"{base_url}/auth/v1"
+        expected_issuer = settings.supabase_jwt_issuer or f"{base_url}/auth/v1"
 
         payload = jwt.decode(
             token,

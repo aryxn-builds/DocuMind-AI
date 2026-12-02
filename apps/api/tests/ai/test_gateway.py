@@ -11,6 +11,10 @@ def mock_settings():
         mock.groq_model = "test_groq_model"
         mock.gemini_chat_model = "test_gemini_model"
         mock.gemini_fallback_model = "test_fallback_model"
+        mock.generation_input_bytes = 48000
+        mock.generation_output_tokens = 2500
+        mock.chat_deadline_seconds = 45
+        mock.provider_slots = 4
         yield mock
 
 @pytest.fixture
@@ -88,3 +92,38 @@ async def test_all_providers_unavailable(gateway):
     with patch.object(gateway, "_stream_gemini", side_effect=mock_gemini_stream):
         with pytest.raises(RuntimeError, match="No LLM providers available"):
             [chunk async for chunk in gateway.stream_chat(messages)]
+
+
+@pytest.mark.asyncio
+async def test_partial_output_never_switches_provider(gateway):
+    async def partial(*_args, **_kwargs):
+        yield {"content": "partial"}
+        raise RuntimeError("upstream interrupted")
+
+    with patch.object(gateway, "_stream_groq", side_effect=partial):
+        with patch.object(gateway, "_stream_gemini") as fallback:
+            stream = gateway.stream_chat([{"role": "user", "content": "fixture"}])
+            assert await anext(stream) == {"content": "partial"}
+            with pytest.raises(RuntimeError, match="interrupted"):
+                await anext(stream)
+            fallback.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_throttled_provider_enters_cooldown(gateway):
+    class Throttled(RuntimeError):
+        status_code = 429
+
+    async def throttled(*_args, **_kwargs):
+        raise Throttled
+        yield
+
+    async def healthy(*_args, **_kwargs):
+        yield {"content": "fixture"}
+
+    with patch.object(gateway, "_stream_groq", side_effect=throttled) as primary:
+        with patch.object(gateway, "_stream_gemini", side_effect=healthy):
+            messages = [{"role": "user", "content": "fixture"}]
+            for _ in range(2):
+                assert [part async for part in gateway.stream_chat(messages)] == [{"content": "fixture"}]
+            primary.assert_called_once()

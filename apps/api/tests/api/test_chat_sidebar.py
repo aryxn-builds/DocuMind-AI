@@ -293,13 +293,17 @@ def test_new_chat_without_document_id_creates_conversation(mock_convo):
 # ---------------------------------------------------------------------------
 
 @patch("app.api.v1.endpoints.chat.conversation_repository")
-def test_first_message_creates_exactly_one_conversation(mock_convo):
+def test_first_message_creates_exactly_one_conversation(mock_convo, monkeypatch):
     """
     POST /conversations called once on first submit must create exactly one
     conversation. A second call must return the same id (no duplicate created).
     """
     _override_user()
     doc_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        "app.repositories.document_repository.get_document_by_id",
+        lambda doc, user: {"id": doc_id, "status": "ready"} if str(doc) == doc_id and user == USER_A else None,
+    )
     convo_id = str(uuid.uuid4())
     stub = _make_convo(convo_id=convo_id, doc_id=doc_id)
     mock_convo.create_conversation.return_value = stub

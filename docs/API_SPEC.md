@@ -1,10 +1,29 @@
 # DocuMind AI — API Specification
 
-> **Status:** Draft v1.0 — Logical endpoint design only
-> **Last updated:** 2026-08-15
-> **Decision key:** DECIDED · PROPOSED · OPEN DECISION
->
-> This document defines the intended API surface. No endpoints are implemented.
+## Implemented routes
+
+Conversation creation requires an owned and available explicit `document_id` when present. A foreign, missing or deleting document returns 404. Bound conversations keep that document when a message omits its scope, and reject a conflicting explicit ID. The single-document endpoints reject unknown body fields, including client identity and document arrays. Conversation list and history metadata are owner-scoped before returning.
+
+With Phase 2 admission enabled, search, chat, upload, registration and retry can return `429` before work starts. Time-window and stream saturation responses include `Retry-After` where known. Ledger or missing provider policy failures surface as unavailable. SSE generation failures send one sanitized error frame and stop. Successful streams still emit `[DONE]`. Responses expose `X-Request-ID`.
+
+Reviewed 1 December 2026. Business endpoints use `/api/v1` and require a Supabase bearer JWT. Route declarations and request schemas are authoritative. The v1 logical design further down includes proposed endpoints.
+
+| Method and path | Current behavior |
+| --- | --- |
+| `GET /health`, `GET /ready` | Public root-level status and version responses. `/ready` currently has no dependency checks. |
+| `GET /api/v1/me` | Returns the authenticated user ID. |
+| `POST /api/v1/documents/signed-url`, `POST /api/v1/documents/register` | Issue a signed upload URL and pending row. Register verifies Storage and returns HTTP 201 with document `id`, stable `job_id`, and current `status`. Repeat the same registration if the response is lost. |
+| `GET /api/v1/documents/`, `GET /api/v1/documents/{id}` | List or fetch owned document metadata. The list includes `processing_stage` and `processing_error` when applicable. |
+| `GET /api/v1/documents/{id}/status`, `GET /api/v1/documents/{id}/debug-status` | Return processing state. Status includes the job ID, stage, attempts, next retry time, progress when measurable, and sanitized error code. The debug response includes extra job timestamps. |
+| `POST /api/v1/documents/{id}/retry`, `POST /api/v1/documents/{id}/cancel` | Authenticated owner retry for failed or cancelled jobs, or cancellation of active work. Responses include document ID, job ID and status. Unknown/other-tenant documents return 404 and invalid transitions return 409. |
+| `GET /api/v1/documents/{id}/download-url`, `DELETE /api/v1/documents/{id}` | Issue an owned signed download URL or fence processing, delete the uploaded object, and durably record vector cleanup. Successful delete returns HTTP 204. Retry deletion on temporary Storage failure. |
+| `POST /api/v1/conversations`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{id}` | Create/list owned conversations or load a conversation with messages and citations. |
+| `POST /api/v1/search` | Return dense results scoped by tenant and optional document/page parameters. |
+| `POST /api/v1/conversations/{id}/messages` | Stream text and citation events as `text/event-stream`, with a `[DONE]` marker after normal generator completion. |
+
+Sources include [root app](../apps/api/app/main.py), [v1 router](../apps/api/app/api/v1/router.py#L19), [document routes](../apps/api/app/api/v1/endpoints/documents.py), [auth route](../apps/api/app/api/v1/endpoints/auth.py#L14), and [chat routes](../apps/api/app/api/v1/endpoints/chat.py). See the [audit](PRODUCTION_AUDIT.md#prioritized-findings) for deletion, error, and readiness behavior that needs hardening.
+
+## Historical v1 logical design
 
 ---
 
@@ -47,8 +66,10 @@ Authentication is handled by Supabase Auth on the client side. The backend valid
 |-------|-------|
 | **Purpose** | List the authenticated user's documents |
 | **Auth** | Required |
-| **Query params** | `?status=ready&cursor=<id>&limit=20` |
-| **Response 200** | `{ "documents": [Document], "next_cursor": "string | null" }` |
+| **Query params** | `?status=ready&cursor=<next_cursor>&limit=20` |
+| **Response 200** | `{ "documents": [Document], "next_cursor": "string \| null" }` |
+
+Pass the URL-encoded `next_cursor` to fetch the following page. The API orders by creation timestamp and document ID, both descending. Timestamp-only cursors from older releases remain accepted. Malformed cursor values return HTTP 400.
 
 **Document object:**
 ```json
@@ -148,14 +169,14 @@ Authentication is handled by Supabase Auth on the client side. The backend valid
 | **Purpose** | List the user's conversations |
 | **Auth** | Required |
 | **Query params** | `?document_id=<uuid>&cursor=<id>&limit=20` |
-| **Response 200** | `{ "conversations": [Conversation], "next_cursor": "string | null" }` |
+| **Response 200** | `{ "conversations": [Conversation], "next_cursor": "string \| null" }` |
 
 **Conversation object:**
 ```json
 {
   "id": "uuid",
   "document_id": "uuid | null",
-  "title": "string | null",
+  "title": "string \| null",
   "created_at": "datetime",
   "updated_at": "datetime",
   "message_count": 8
@@ -194,7 +215,7 @@ Authentication is handled by Supabase Auth on the client side. The backend valid
 | **Purpose** | Get messages in a conversation |
 | **Auth** | Required (must own conversation) |
 | **Query params** | `?cursor=<id>&limit=50` |
-| **Response 200** | `{ "messages": [Message], "next_cursor": "string | null" }` |
+| **Response 200** | `{ "messages": [Message], "next_cursor": "string \| null" }` |
 
 **Message object:**
 ```json
@@ -286,7 +307,7 @@ This is the primary RAG endpoint — the core of the product.
 |-------|-------|
 | **Purpose** | Generate a summary of a document |
 | **Auth** | Required (must own document) |
-| **Request body** | `{ "style": "executive | detailed | bullet_points", "max_length": 500 }` |
+| **Request body** | `{ "style": "executive \| detailed \| bullet_points", "max_length": 500 }` |
 | **Response 200** | `{ "summary": "string", "citations": [Citation] }` |
 | **Error 400** | Document not in 'ready' status |
 
@@ -320,7 +341,7 @@ This is the primary RAG endpoint — the core of the product.
 {
   "id": "uuid",
   "name": "string",
-  "description": "string | null",
+  "description": "string \| null",
   "document_count": 5,
   "created_at": "datetime",
   "updated_at": "datetime"

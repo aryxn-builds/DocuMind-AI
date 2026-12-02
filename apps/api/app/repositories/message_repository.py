@@ -7,9 +7,9 @@ from __future__ import annotations
 import logging
 import uuid
 
-from supabase import Client, create_client
+from supabase import Client
 
-from app.core.config import settings
+from app.core.backend_io import backend_client
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ TABLE = "messages"
 
 def _client() -> Client:
     """Returns a Supabase client using the service-role key for DB access."""
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
 def create_message(
     *,
@@ -54,15 +54,18 @@ def create_message(
 
     return getattr(response, "data", [None])[0]
 
-def list_messages_for_conversation(conversation_id: uuid.UUID, user_id: str) -> list[dict]:
-    """Lists all messages for a conversation, ordered chronologically, filtered by user_id."""
-    response = (
+def list_messages_for_conversation(
+    conversation_id: uuid.UUID, user_id: str, *, recent_limit: int | None = None,
+) -> list[dict]:
+    """Return chronological history, optionally restricted to the most recent turns."""
+    query = (
         _client()
         .table(TABLE)
-        .select("*")
+        .select("role,content" if recent_limit is not None else "*")
         .eq("conversation_id", str(conversation_id))
         .eq("user_id", user_id)
-        .order("created_at", desc=False)
-        .execute()
+        .order("created_at", desc=recent_limit is not None)
     )
-    return getattr(response, "data", []) or []
+    if recent_limit is not None:
+        return list(reversed(query.order("id", desc=True).limit(recent_limit).execute().data or []))
+    return query.execute().data or []

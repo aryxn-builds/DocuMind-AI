@@ -2,6 +2,8 @@
 
 > These rules apply to all AI-assisted development on this project.
 
+The root [AGENTS.md](../AGENTS.md) defines the current phase gates. The implemented app lives in `apps/web` and `apps/api`. Root health probes are public and return minimal status. Business endpoints require JWT authorization. Use the [current API inventory](API_SPEC.md#implemented-routes) and [audit](PRODUCTION_AUDIT.md) before relying on the v1 directory sketches and proposed services below.
+
 ---
 
 ## Core Rules

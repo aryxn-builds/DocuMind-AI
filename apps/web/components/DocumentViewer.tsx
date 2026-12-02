@@ -9,9 +9,13 @@ interface DocumentViewerProps {
 }
 
 export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps) {
-  const [url, setUrl] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{
+    documentId: string
+    token: string
+    url?: string
+    error?: string
+  }>()
+  const current = preview?.documentId === documentId && preview.token === accessToken ? preview : undefined
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -29,14 +33,18 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
         if (!res.ok) {
           throw new Error('Failed to fetch document preview URL')
         }
-        const data = await res.json()
-        setUrl(data.url)
-      } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          setError(err.message)
+        const data: { url: string } = await res.json()
+        if (!abortController.signal.aborted) {
+          setPreview({ documentId, token: accessToken, url: data.url })
         }
-      } finally {
-        setIsLoading(false)
+      } catch (err: unknown) {
+        if (!abortController.signal.aborted) {
+          setPreview({
+            documentId,
+            token: accessToken,
+            error: err instanceof Error ? err.message : 'Failed to load preview',
+          })
+        }
       }
     }
 
@@ -44,7 +52,7 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
     return () => abortController.abort()
   }, [documentId, accessToken, API_URL])
 
-  if (isLoading) {
+  if (!current) {
     return (
       <div className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
         <div className="flex flex-col items-center gap-3">
@@ -55,6 +63,7 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
     )
   }
 
+  const { error, url } = current
   if (error || !url) {
     return (
       <div className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
@@ -81,7 +90,7 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
           <div className="flex flex-col items-center text-center gap-3 max-w-sm">
             <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">PDF Viewer not supported</p>
             <p className="text-xs text-zinc-500">
-              Your browser doesn't support embedded PDFs. 
+              Your browser doesn&apos;t support embedded PDFs.{' '}
               <a href={url} target="_blank" rel="noopener noreferrer" className="ml-1 text-indigo-500 hover:underline">
                 Click here to download it.
               </a>

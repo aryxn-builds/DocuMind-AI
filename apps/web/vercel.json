@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "feature/phase-2-hardening": false,
+      "feature/phase-3-advanced-rag": false
+    }
+  }
+}

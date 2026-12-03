@@ -4,9 +4,11 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from postgrest.exceptions import APIError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.security import get_current_user
-from app.repositories import citation_repository, conversation_repository, message_repository
+from app.repositories import citation_repository, conversation_repository, document_repository, message_repository
 from app.schemas.chat import (
     ConversationCreate,
     ConversationResponse,
@@ -21,6 +23,12 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+
+def require_owned_document(document_id: uuid.UUID, user_id: str) -> None:
+    document = document_repository.get_document_by_id(document_id, user_id)
+    if not document or document.get("status") == "deleting":
+        raise HTTPException(404, "Document not found")
+
 @router.post("/conversations", response_model=ConversationResponse)
 def create_conversation(
     request: ConversationCreate,
@@ -28,30 +36,28 @@ def create_conversation(
 ):
     title = request.title or "New Conversation"
 
-    convo_data = conversation_repository.create_conversation(
-        user_id=user_id,
-        title=title,
-        document_id=request.document_id
-    )
+    if request.document_id is not None:
+        require_owned_document(request.document_id, user_id)
+    try:
+        convo_data = conversation_repository.create_conversation(
+            user_id=user_id, title=title, document_id=request.document_id,
+        )
+    except APIError as exc:
+        if request.document_id is not None and exc.code == "23503":
+            raise HTTPException(404, "Document not found") from exc
+        raise
 
     convo_data["messages"] = []
     return convo_data
 
 @router.get("/conversations", response_model=list[ConversationResponse])
 def list_conversations(
-    document_id: str | None = None,
+    document_id: uuid.UUID | None = None,
     user_id: str = Depends(get_current_user)
 ):
-    convos = conversation_repository.list_conversations(user_id, document_id=document_id)
-
-    for c in convos:
-        c["messages"] = []
-        doc_data = c.get("documents")
-        if isinstance(doc_data, dict):
-            c["document_filename"] = doc_data.get("original_filename")
-        else:
-            c["document_filename"] = None
-    return convos
+    return conversation_repository.list_conversations(
+        user_id, document_id=str(document_id) if document_id is not None else None,
+    )
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationResponse)
 def get_conversation(
@@ -65,7 +71,9 @@ def get_conversation(
     messages_data = message_repository.list_messages_for_conversation(conversation_id, user_id)
 
     assistant_msg_ids = [uuid.UUID(msg["id"]) for msg in messages_data if msg["role"] == "assistant"]
-    all_citations = citation_repository.get_citations_for_messages(assistant_msg_ids, user_id)
+    all_citations = citation_repository.get_citations_for_messages(
+        assistant_msg_ids, user_id, document_id=convo.get("document_id"),
+    )
     
     citations_by_msg = {}
     for c in all_citations:
@@ -99,9 +107,17 @@ async def send_message_stream(
     request: RagRequest,
     user_id: str = Depends(get_current_user)
 ):
-    convo = conversation_repository.get_conversation_by_id(conversation_id, user_id)
+    convo = await run_in_threadpool(conversation_repository.get_conversation_by_id, conversation_id, user_id)
     if not convo:
         raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if convo.get("document_id"):
+        document_id = uuid.UUID(convo["document_id"])
+        if request.document_id is not None and request.document_id != document_id:
+            raise HTTPException(404, "Document not found")
+        request = request.model_copy(update={"document_id": document_id})
+    elif request.document_id is not None:
+        await run_in_threadpool(require_owned_document, request.document_id, user_id)
 
     async def generate_sse():
         import time
@@ -120,8 +136,8 @@ async def send_message_stream(
             yield "data: [DONE]\n\n"
         except ValueError as e:
             # Authorization / validation failures — report but do not retry
-            logger.warning(f"RAG rejected request: {e}")
-            error_data = json.dumps({"error": str(e)})
+            logger.warning("rag.request_rejected error_type=%s", type(e).__name__)
+            error_data = json.dumps({"error": "Request could not be processed."})
             yield f"data: {error_data}\n\n"
         except GeneratorExit:
             # Client disconnected cleanly — nothing to yield, just log and exit.

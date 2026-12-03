@@ -48,28 +48,29 @@ def create_citations(
     return getattr(response, "data", []) or []
 
 def get_citations_for_message(message_id: uuid.UUID, user_id: str) -> list[dict]:
-    """Gets citations for a specific message, filtered by user_id."""
-    response = (
-        _client()
-        .table(TABLE)
-        .select("*")
-        .eq("message_id", str(message_id))
-        .eq("user_id", user_id)
-        .execute()
-    )
-    return getattr(response, "data", []) or []
+    """Read one message through the same document and chunk authorization."""
+    return get_citations_for_messages([message_id], user_id)
 
-def get_citations_for_messages(message_ids: list[uuid.UUID], user_id: str) -> list[dict]:
-    """Gets citations for multiple messages, filtered by user_id."""
+def get_citations_for_messages(
+    message_ids: list[uuid.UUID], user_id: str, *, document_id: str | None = None,
+) -> list[dict]:
+    """Read citations only when their document and chunk remain visible to this owner."""
     if not message_ids:
         return []
         
-    response = (
+    query = (
         _client()
         .table(TABLE)
-        .select("*")
+        .select("*, document:documents!inner(id), chunk:document_chunks!inner(document_id)")
         .in_("message_id", [str(mid) for mid in message_ids])
         .eq("user_id", user_id)
-        .execute()
+        .eq("document.user_id", user_id)
+        .neq("document.status", "deleting")
+        .eq("chunk.user_id", user_id)
     )
-    return getattr(response, "data", []) or []
+    if document_id is not None:
+        query = query.eq("document_id", document_id)
+    return [
+        row for row in query.execute().data
+        if row["document_id"] == row["chunk"]["document_id"]
+    ]

@@ -15,6 +15,24 @@ logger = logging.getLogger(__name__)
 
 TABLE = "conversations"
 
+
+def _visible_conversations(user_id: str):
+    """Scope the base row and embedded metadata in one PostgREST operation."""
+    return (
+        _client().table(TABLE)
+        .select("*, document:documents!conversations_document_id_fkey(id,original_filename)")
+        .eq("user_id", user_id)
+        .eq("document.user_id", user_id)
+        .neq("document.status", "deleting")
+    )
+
+
+def _with_document_filename(row: dict) -> dict:
+    document = row.pop("document", None)
+    row["document_filename"] = document["original_filename"] if document else None
+    return row
+
+
 def _client() -> Client:
     """Returns a Supabase client using the service-role key for DB access."""
     return create_client(settings.supabase_url, settings.supabase_service_role_key)
@@ -44,20 +62,20 @@ def create_conversation(
 def get_conversation_by_id(conversation_id: uuid.UUID, user_id: str) -> dict | None:
     """Fetches a conversation by ID, strictly filtered by user_id."""
     response = (
-        _client()
-        .table(TABLE)
-        .select("*")
+        _visible_conversations(user_id)
         .eq("id", str(conversation_id))
-        .eq("user_id", user_id)
         .maybe_single()
         .execute()
     )
     # maybe_single() returns response.data as a single dict or None, never a list.
-    return getattr(response, "data", None)
+    row = getattr(response, "data", None)
+    if row is None or (row["document_id"] is not None and row["document"] is None):
+        return None
+    return _with_document_filename(row)
 
 def list_conversations(user_id: str, document_id: str | None = None, limit: int = 50) -> list[dict]:
     """Lists recent conversations for a user."""
-    query = _client().table(TABLE).select("*, documents(original_filename)").eq("user_id", user_id)
+    query = _visible_conversations(user_id)
     
     if document_id:
         query = query.eq("document_id", document_id)
@@ -68,7 +86,10 @@ def list_conversations(user_id: str, document_id: str | None = None, limit: int 
         .limit(limit)
         .execute()
     )
-    return getattr(response, "data", []) or []
+    return [
+        _with_document_filename(row) for row in response.data
+        if row["document_id"] is None or row["document"] is not None
+    ]
 
 def update_conversation_timestamp_and_title(conversation_id: uuid.UUID, user_id: str, title: str | None = None) -> None:
     """Updates the updated_at timestamp, and optionally the title."""

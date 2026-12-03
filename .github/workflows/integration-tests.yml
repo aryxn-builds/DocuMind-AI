@@ -209,8 +209,21 @@ jobs:
           "$browser/node_modules/.bin/playwright" install chromium >> "$RUNNER_TEMP/documind-playwright.log" 2>&1 \
             || { echo 'Playwright Chromium installation failed'; exit 1; }
           cp apps/web/tests/real-service-browser.mjs "$browser"
+          node --test apps/web/tests/citation-navigation.test.mjs
+          npm run lint --prefix apps/web > "$RUNNER_TEMP/documind-next-lint.log" 2>&1 \
+            || { echo 'Frontend ESLint failed'; exit 1; }
+          fixture_result=0
+          (
+            export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:48321
+            export NEXT_PUBLIC_API_URL=http://127.0.0.1:48321
+            export NEXT_PUBLIC_SUPABASE_ANON_KEY=synthetic-fixture-key
+            npm run build --prefix apps/web > "$RUNNER_TEMP/documind-fixture-build.log" 2>&1 || exit 1
+            DOCUMIND_PLAYWRIGHT="$browser/node_modules/playwright" node apps/web/tests/phase_2_6_browser.mjs
+          ) | tee "$RUNNER_TEMP/documind-evidence/browser-fixtures.json" || fixture_result=$?
           npm run build --prefix apps/web > "$RUNNER_TEMP/documind-next-build.log" 2>&1 \
             || { echo 'Next.js production build failed'; exit 1; }
+          (cd apps/web && node_modules/.bin/tsc --noEmit) > "$RUNNER_TEMP/documind-next-types.log" 2>&1 \
+            || { echo 'Frontend TypeScript check failed'; exit 1; }
           apps/web/node_modules/.bin/next start apps/web --hostname 127.0.0.1 --port 3000 \
             > "$RUNNER_TEMP/documind-next.log" 2>&1 &
           web_pid=$!
@@ -236,6 +249,7 @@ jobs:
             node "$browser/real-service-browser.mjs" | tee "$RUNNER_TEMP/documind-evidence/browser.json" || result=$?
           sudo touch "$browser_fixture/finished"
           wait "$fixture_pid"
+          if (( fixture_result != 0 )); then echo 'Browser fixture checks failed'; exit "$fixture_result"; fi
           exit "$result"
 
       - name: Scan candidate image

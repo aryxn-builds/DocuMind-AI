@@ -56,12 +56,42 @@ function responseFor(page, path, method = 'GET') {
   )
 }
 
+async function expectPhysicalPage(page, viewer, number) {
+  // Use the composited Chromium screenshot. The native plugin is outside the app DOM.
+  // The synthetic PDF paints page 1 red and page 2 blue.
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const shot = await viewer.screenshot({ timeout: 3000 })
+    const matching = await page.evaluate(async ({ png, expected }) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob())
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
+      context.drawImage(bitmap, 0, 0)
+      const { data } = context.getImageData(
+        Math.floor(bitmap.width * 0.4), Math.floor(bitmap.height * 0.25),
+        Math.floor(bitmap.width * 0.4), Math.floor(bitmap.height * 0.55),
+      )
+      bitmap.close()
+      let red = 0
+      let blue = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 40 && data[i + 2] < 40) red++
+        if (data[i + 2] > 200 && data[i + 1] < 40 && data[i] < 40) blue++
+      }
+      const expectedPixels = expected === 1 ? red : blue
+      return expectedPixels > data.length / 16 && expectedPixels > (expected === 1 ? blue : red) * 2
+    }, { png: shot.toString('base64'), expected: number })
+    if (matching) return
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  throw new Error('Expected physical PDF page was not drawn')
+}
+
 try {
   check(process.env.GITHUB_ACTIONS === 'true')
   const status = JSON.parse(await readFile(process.env.DOCUMIND_STATUS_FILE, 'utf8'))
   const owner = await account(status.SERVICE_ROLE_KEY)
   const stranger = await account(status.SERVICE_ROLE_KEY)
-  browser = await chromium.launch()
+  browser = await chromium.launch({ channel: 'chromium' })
   stage = 'signed-out redirect and owner login'
   const page = await login(owner)
   page.setDefaultTimeout(20_000)
@@ -98,6 +128,7 @@ try {
   check((await preview).ok())
   const viewer = page.locator('object[type="application/pdf"]')
   await viewer.waitFor()
+  await expectPhysicalPage(page, viewer, 1)
   completed.push(stage)
 
   stage = 'create conversation and authorized SSE'
@@ -133,13 +164,60 @@ try {
     { timeout: 2500 },
   ).then(() => true, () => false)
 
+  stage = 'citation navigation to physical page'
+  check(moved)
+  await expectPhysicalPage(page, viewer, 2)
+  completed.push(stage)
+
   stage = 'conversation and citation persist after refresh'
   await page.waitForURL(url => url.searchParams.get('conversation') === conversationId)
   const persisted = responseFor(page, `/conversations/${conversationId}`)
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  check((await persisted).ok())
-  await page.getByText(/Synthetic page evidence/).waitFor()
-  await citation.waitFor()
+  const signedPreview = `${api}/documents/${documentId}/download-url`
+  let releasePreview
+  const previewGate = new Promise(resolve => { releasePreview = resolve })
+  const delayPreview = async route => {
+    await previewGate
+    await route.continue()
+  }
+  await page.route(signedPreview, delayPreview)
+  try {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    check((await persisted).ok())
+    await page.getByText(/Synthetic page evidence/).waitFor()
+    await citation.waitFor()
+    await page.getByText('Loading document...', { exact: true }).waitFor()
+    const jump = page.getByRole('button', { name: /^Go to page 2 in / })
+    await jump.press('Enter')
+    releasePreview()
+    await expectPhysicalPage(page, viewer, 2)
+    await jump.press('Space')
+    await expectPhysicalPage(page, viewer, 2)
+  } finally {
+    releasePreview()
+    await page.unroute(signedPreview, delayPreview)
+  }
+  completed.push(stage)
+  completed.push('keyboard and repeated citation while preview is loading')
+
+  stage = 'rapid citation selection keeps the latest page'
+  const nextAnswer = responseFor(page, `/conversations/${conversationId}/messages`, 'POST')
+  await composer.fill('What evidence is on page 1?')
+  await composer.press('Enter')
+  check((await (await nextAnswer).text()).trimEnd().endsWith('data: [DONE]'))
+  const firstPage = page.getByRole('button', { name: /^Go to page 1 in / })
+  const secondPage = page.getByRole('button', { name: /^Go to page 2 in / })
+  await firstPage.click()
+  await expectPhysicalPage(page, viewer, 1)
+  await page.evaluate(() => {
+    const buttons = Array.from(document.querySelectorAll('button'))
+    const first = buttons.find(button => button.getAttribute('aria-label')?.startsWith('Go to page 1 in '))
+    const second = buttons.find(button => button.getAttribute('aria-label')?.startsWith('Go to page 2 in '))
+    if (!first || !second) throw new Error('Missing page controls')
+    second.click()
+    first.click()
+    second.click()
+  })
+  await expectPhysicalPage(page, viewer, 2)
   completed.push(stage)
 
   stage = 'cross-user access rejected'
@@ -165,9 +243,6 @@ try {
   await page.waitForURL('**/login')
   completed.push(stage)
 
-  stage = 'citation navigation to physical page'
-  check(moved)
-  completed.push(stage)
   console.log(JSON.stringify({ passed: completed }))
 } catch (error) {
   console.log(JSON.stringify({ passed: completed, failed: stage, error_type: error.name }))

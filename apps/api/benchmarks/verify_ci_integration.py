@@ -397,7 +397,10 @@ def main():
                         import pymupdf
                         with pymupdf.open() as pdf:
                             for page in range(1, 3):
-                                pdf.new_page().insert_textbox(
+                                sheet = pdf.new_page()
+                                marker = (1, 0, 0) if page == 1 else (0, 0, 1)
+                                sheet.draw_rect(sheet.rect, color=None, fill=marker)
+                                sheet.insert_textbox(
                                     pymupdf.Rect(48, 48, 550, 180),
                                     f"Synthetic browser audit page {page}. This text is long enough "
                                     "for the worker to retain and index the physical page as a source.",

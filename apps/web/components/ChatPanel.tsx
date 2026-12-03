@@ -4,13 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { Sparkles, Send, Bot, AlertCircle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 
-type Citation = {
-  document_id: string
-  chunk_id: string
-  page_number?: number
-  relevance_score: number
-  filename?: string
-}
+import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
 
 type Message = {
   id?: string
@@ -27,6 +21,8 @@ interface ChatPanelProps {
   activeConversationId: string | null
   onConversationCreated: (id: string) => void
   onMessageSent: () => void
+  onCitationSelected: (citation: Citation) => void
+  pageCount: number | null
 }
 
 // ---------------------------------------------------------------------------
@@ -108,6 +104,8 @@ export function ChatPanel({
   activeConversationId,
   onConversationCreated,
   onMessageSent,
+  onCitationSelected,
+  pageCount,
 }: ChatPanelProps) {
   const [thread, setThread] = useState<{ id: string; messages: Message[] }>()
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
@@ -538,17 +536,34 @@ export function ChatPanel({
                   {/* Citations / Source Cards */}
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-[#262626] flex flex-wrap gap-1.5">
-                      {msg.citations.map((c, idx) => (
-                        <div
-                          key={idx}
-                          className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#111111] hover:bg-[#171717] border border-[#262626] rounded-md text-[11px] font-mono text-[#A3A3A3] transition-colors cursor-default"
-                          title={`Relevance Score: ${c.relevance_score.toFixed(2)}`}
-                        >
-                          <span className="text-[#FFFFFF] font-medium">[{idx + 1}]</span>
-                          <span className="truncate max-w-[140px]">{c.filename || 'Document'}</span>
-                          {c.page_number && <span className="text-[#737373]">p.{c.page_number}</span>}
-                        </div>
-                      ))}
+                      {msg.citations.map((citation, index) => {
+                        const page = physicalPage(citation.page_number)
+                        const destination = citationPage(citation, documentId, pageCount)
+                        const filename = citation.filename || 'Document'
+                        const style = 'inline-flex items-center gap-1.5 rounded-md border border-[#262626] bg-[#111111] px-2 py-1 font-mono text-[11px] text-[#A3A3A3]'
+                        const title = `Relevance Score: ${citation.relevance_score.toFixed(2)}`
+                        const label = (
+                          <>
+                            <span className="font-medium text-white">[{index + 1}]</span>
+                            <span className="max-w-[140px] truncate">{filename}</span>
+                            {page !== null && <span className="text-[#737373]">p.{page}</span>}
+                          </>
+                        )
+                        return destination === null ? (
+                          <span key={index} className={style} title={title}>{label}</span>
+                        ) : (
+                          <button
+                            key={index}
+                            type="button"
+                            className={`${style} cursor-pointer hover:bg-[#171717] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
+                            title={title}
+                            aria-label={`Go to page ${destination} in ${filename}`}
+                            onClick={() => onCitationSelected(citation)}
+                          >
+                            {label}
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                 </div>

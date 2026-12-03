@@ -6,9 +6,10 @@ import { Loader2, AlertCircle } from 'lucide-react'
 interface DocumentViewerProps {
   documentId: string
   accessToken: string
+  navigation?: { page: number; revision: number }
 }
 
-export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps) {
+export function DocumentViewer({ documentId, accessToken, navigation }: DocumentViewerProps) {
   const [preview, setPreview] = useState<{
     documentId: string
     token: string
@@ -78,10 +79,13 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
     )
   }
 
+  const target = navigation ? `${url.split('#')[0]}#page=${navigation.page}` : url
+
   return (
     <div className="absolute inset-0 bg-zinc-100 dark:bg-zinc-900">
-      <object 
-        data={url} 
+      <object
+        key={navigation?.revision ?? 0}
+        data={target}
         type="application/pdf" 
         className="w-full h-full"
       >
@@ -91,7 +95,7 @@ export function DocumentViewer({ documentId, accessToken }: DocumentViewerProps)
             <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">PDF Viewer not supported</p>
             <p className="text-xs text-zinc-500">
               Your browser doesn&apos;t support embedded PDFs.{' '}
-              <a href={url} target="_blank" rel="noopener noreferrer" className="ml-1 text-indigo-500 hover:underline">
+              <a href={target} target="_blank" rel="noopener noreferrer" className="ml-1 text-indigo-500 hover:underline">
                 Click here to download it.
               </a>
             </p>

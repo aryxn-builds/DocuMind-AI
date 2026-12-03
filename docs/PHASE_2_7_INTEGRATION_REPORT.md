@@ -1,5 +1,76 @@
 # Phase 2.7 infrastructure verification
 
+## Final Phase 2 closure run
+
+The preserved original image evidence is from commit `ec2c7514a80cb3afb93236f1d9bc4f9649dcf838`, candidate `sha256:cfb25333591684fdc723ca7a177e5ad76aad1051910a2f20e9dadc5a791858b9`, Trivy 0.74.0 and artifact 15662640994. Its scanner DB was updated at 2026-12-02 19:16:36 UTC and downloaded at 22:35:27 UTC. The 15 sanitized artifact files were preserved outside the checkout. The original structured report preserves counts and critical, high and moderate detail. The updated workflow also publishes the complete vulnerability results, without secret match payloads. [Original evidence](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46985904724#artifacts)
+
+The authenticated browser step uses the actual Next.js build and package lock, pinned Playwright, disposable endpoints and in-memory browser sessions. The browser, API replay, and scan outcomes are recorded independently. The six prior fixture flows relied on synthetic HTTP services. [Browser workflow setup](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/47064546898)
+
+## Targeted Linux remediation
+
+The historical proxy returned HTTP 501 and the PostgREST client created `APIError(code="501")` at the conversation timestamp/title update. The before-and-after loopback regression sent the same PostgREST PATCH with owner filters to both versions of the handler. The original failed before dispatch. The fixed handler accepted the request with status 200. The focused Linux replay also tests the real upstream update, successful and failed SSE shapes, page-2 citation persistence, refresh and tenant isolation. The worker fault replay continues independently.
+
+The candidate removes `libgl1` and `libglib2.0-0`, applies Debian security updates, pins the known Python 3.12 Trixie base and starts as UID/GID 10001. Real-image smoke verifies required imports, PDF parsing/rendering, image extraction and DOCX. Explicit Python lock pins remain follow-up work because published requirements still permit compatible versions and upstream packages may change. Base tags without a digest, a distribution migration and a multi-stage build were considered. The first is mutable, the second changes binary/runtime compatibility, and the third does little for these prebuilt wheels without a separate compilation stage. Keep the scanner gate and compare findings on the rebuilt candidate.
+
+Local regression. 133 passed, 67% statement coverage, with synthetic Supabase configuration. Staged diff and Gitleaks checks passed. [First remediation run](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46985046624)
+
+### Final Linux results
+
+Commit `ec2c7514a80cb3afb93236f1d9bc4f9649dcf838` passed the packaged-image runtime and both isolated integration groups. The workflow failed only on the image scan gate. The local backend suite passed **136 tests, 67% statement coverage and zero skips**, including three diagnostics redaction cases.
+
+The real-service replay passed synthetic user/JWT verification, signed upload and download, document registration and idempotent queue publication, independent worker processing, page-preserving indexing, readiness and same-owner migration validation. It also passed conversation authorization, successful and failed SSE, page-2 citation persistence and refresh, direct cross-tenant RLS, page filters and tenant cache isolation. Search returned HTTP 429 for an owned ready document after exhaustion, and search and chat returned HTTP 503 when the ledger failed. Neither rejection triggered embeddings or generation. The recovery tests verified lease expiry, duplicate prevention, late-worker fencing, retry cleanup and deletion. Recovery took 16.004, 15.992, 16.238, 15.999 seconds in order from pre-parse to pre-finish. In the partial indexing case 201 points dropped to 101, matching the published logical chunks. Authenticated browser testing against this stack was unexecuted.
+
+The runtime used UID 10001 and passed default startup on custom `PORT`, health, readiness, pip consistency, PDF rendering and image extraction, and DOCX parsing. The exact image was `sha256:cfb25333591684fdc723ca7a177e5ad76aad1051910a2f20e9dadc5a791858b9`, 584,233,312 bytes, built from `python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`. The earlier failed candidate did not record a comparable size. Trivy 0.74.0 (DB v2, 2026-12-02 19:16:36 UTC) found 0 critical, 53 high, 88 moderate, 85 low, 9 unknown, 0 secrets and one low configuration finding, matching the first rebuilt scan. The OS `libxml2` finding and the fixed `libzstd1` advisory are gone. Remaining high entries span 13 advisories and include no scanner-listed patched version. No ignore or exception was applied. The candidate SBOM and installed package inventories were generated. [Final workflow and machine-readable evidence](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46985904724#artifacts)
+
+### First remediation run results
+
+Both Linux groups passed on commit `2104865`. The focused scenario forwarded the owned conversation PATCH to real PostgREST with 200, received the deterministic answer then `[DONE]`, persisted user and assistant messages, and checked the page-2 citation against the owned database chunk and refetched conversation. A second tenant could access neither the source nor its citation or conversation. Injecting an update error produced SQLSTATE `57014` in the sanitized log, one generic SSE error, zero chat-generation calls and no `[DONE]`. The actual earlier error was an HTTP 501 generated by the proxy.
+
+All four worker crash boundaries recovered. The pre-parse, during-embedding, during-indexing and pre-finish recoveries took 16.273, 16.010, 16.268 and 16.288 seconds. The incomplete indexing attempt left 100 points. The replacement added 101, then cleanup reduced 201 physical points to the 101 current logical chunks. The old attempts' finish calls were rejected. Deletion and retries, queue/lease behavior, scoped page search/cache, quota reset, HTTP 429 and fail-closed HTTP 503 passed. Browser tests against the disposable stack were unexecuted.
+
+| First rebuilt image finding | Original | Rebuilt |
+|---|---:|---:|
+| Critical | 1 | 0 |
+| High | 68 | 53 |
+| Moderate | 116 | 88 |
+| Low | 120 | 85 |
+| Unknown | 16 | 9 |
+| Secret | 0 | 0 |
+| Configuration | 1 high, 1 low | 1 low |
+
+Trivy 0.74.0, database version 2 updated 2026-12-02 19:16:36 UTC. First rebuilt digest `sha256:c53984cc6117a23ca73e2a47b892711b4403df36c308b0433ad0aa5f3c3929ca`, 584,233,794 bytes reported by Docker. The old artifact didn't record a comparable image size. The package diff showed 44 removed advisory/package pairs across critical, high and moderate and zero new pairs in that range. The report, installed package inventories, Docker metadata and CycloneDX SBOM are in the GitHub artifacts. [First rebuilt evidence](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46985046624#artifacts)
+
+| Package or advisory | Analysis |
+|---|---|
+| OS `libxml2`, CVE-2026-6653 | Removed the graphics dependency chain and verified the vulnerable OS package is absent. Debian Trixie still lists the old version as vulnerable. The direct DOCX parser uses the transitive Python `lxml` wheel, which remains installed and was smoke-tested. Disappearance of the OS-package finding does not assess every embedded native library. [Debian advisory](https://security-tracker.debian.org/tracker/CVE-2026-6653) |
+| OS `libzstd1`, CVE-2026-124851 | Rebuilt with the Trixie security version `1.5.7+dfsg-1+deb13u1`. The high finding is gone. The prior advisory concerns exposure of data when affected decompression output is observable. [Debian advisory](https://security-tracker.debian.org/tracker/CVE-2026-124851) |
+| Remaining OS high findings | Primarily `util-linux` source package binaries and libraries, along with OpenSSL and SQLite. There was no fixed version field for any remaining high finding. Library availability and application reachability differ. The Uvicorn process does not serve QUIC directly, and the application has no mount operation. Those facts are relevant to review but the gate still fails. Bookworm avoids some affected code paths, but changing the base also changes installed security inventory and runtime dependencies and needs its own verified build. [util-linux advisory](https://security-tracker.debian.org/tracker/CVE-2026-76642) [OpenSSL advisory](https://security-tracker.debian.org/tracker/CVE-2026-124709) |
+
+## Published branch integration evidence
+
+| Run | Candidate | Observed outcome |
+|---|---|---|
+| [Initial replay](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46980587661) | `d7fd356` | Image, Supabase and Qdrant started. Same-owner migration checks passed. The first worker recovered, but the chunk-count assertion caught extra summary chunks because the mock answered both ingestion summaries and chat. Candidate scan gate failed. |
+| [Chat fixture correction](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46981433221) | `8ca9ec5` | Physical-page chunk count passed, along with setup and owner migration checks. The replay stopped at the authenticated SSE completion assertion before citation and remaining recovery checks. Candidate scan gate failed. |
+| [Sanitized diagnostics](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46982212762) | `6b826c5` | Failed. The authorized SSE request returned one error event, no completion event, and zero chat-generation mock calls. FastAPI logged the allowlisted exception class APIError. |
+
+The Ubuntu 24.04 runner built the deployment Dockerfile and started Qdrant Server 1.16.3 and disposable Supabase PostgreSQL, GoTrue, PostgREST and Storage containers. The workflow uses an exact, non-delete push trigger on the approved public branch, read-only repository contents permission, a 25-minute job timeout and three-day evidence retention. It applies the copied migrations only to runner-local PostgreSQL. The FastAPI and worker processes use ephemeral service credentials and deterministic AI fixtures. The older manual workflow notes below record the earlier access blocker.
+
+| Integration checks | Latest Linux evidence |
+|---|---|
+| Auth and JWT validation | Passed. Issued asymmetric JWT reached the authorized identity endpoint and an invalid JWT returned 401. |
+| Signed upload, registration, durable queue, duplicate submission | Passed. Synthetic uploads used signed URLs. Registration returned a durable job and duplicate submission returned the same job. |
+| Worker processing, parsing, page preservation, vector indexing, readiness | Passed for the initial and second tenant fixtures where checked. SQL verified two physical-page chunks and a completed generation, and Qdrant Server collection/schema checks passed. |
+| Conversation authorization and tenant isolation | Passed for document Data API reads, signed download, document binding, conversation detail, sidebar and foreign stream rejection. |
+| Worker crash recovery | The worker restarted after termination before parsing. Two replacement workers completed the job on attempt 2. The later crash boundaries and stale-attempt fencing assertions were not reached. |
+| Page-aware retrieval, cache tenant isolation, citations | Unverified. The owner stream returned one error event and zero provider calls. Citation persistence, citation RLS and scoped page/cache checks follow the failing assertion. |
+| Partial-index cleanup, deletion, quota enforcement, ledger failure | Unverified in this run. The harness exits at the stream failure before these assertions. |
+| Same-owner migration | Passed. Historical cross-owner data prevented validation, and enforcement/validation passed on valid owner relationships. |
+
+The candidate failed at `verify_ci_integration.py:228`. FastAPI returned HTTP 200 with an SSE error of class `APIError` before the chat mock was called. The sanitized evidence does not identify the precise failing backend operation. Integrated browser testing was unexecuted. The prior fixture-based Playwright results still apply to the unchanged frontend.
+
+Trivy **0.74.0** scanned candidate commit `6b826c5a242b29270fb486feda0aa17309e85ff6` at image digest `sha256:fbb5bd9a1dd7064be3911a44a1109fec640831752bde44dc1f1e3d66c5bb7d6d`. It found **1 critical, 68 high, 116 moderate, and 0 secrets**, plus one high and one low configuration finding. Earlier candidate scans returned the same counts. Debian lists the installed `libxml2` version as affected by CVE-2026-6653. Trivy reported no fixed Trixie version. Debian lists `1.5.7+dfsg-1+deb13u1` as the fixed `libzstd1` version for CVE-2026-124851. The scan covers candidate images. [GitHub Actions evidence](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/46982212762) [Debian libxml2 advisory](https://security-tracker.debian.org/tracker/CVE-2026-6653) [Debian libzstd advisory](https://security-tracker.debian.org/tracker/CVE-2026-124851)
+
 ## Isolated GitHub Actions workflow follow-up
 
 The starting branch was `main` at `a2e9d40bc04e2470051c48c43649a454e8ae3e0a`, with the Phase 2.6–2.7 changes in the working tree. The GitHub connector confirmed that origin is public and defaults to `main`. Standard runners for public repositories are free. The local GitHub CLI credential is invalid and no disconnected CI repository was provided. No push or run occurred. [Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)

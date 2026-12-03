@@ -83,6 +83,10 @@ jobs:
           curl -fsS http://127.0.0.1:18000/ready >/dev/null
           docker stop --time 5 documind-ci-startup >/dev/null
           trap - EXIT
+          docker run --rm --network none "$CANDIDATE_IMAGE" sh -ec '
+            if command -v mount >/dev/null; then exit 1; fi
+            python -m pip --version
+          ' | tee "$RUNNER_TEMP/documind-evidence/runtime-tools.txt"
           docker run --rm --network none "$CANDIDATE_IMAGE" pip check
           docker run --rm -i --network none "$CANDIDATE_IMAGE" python - <<'PY' | tee "$RUNNER_TEMP/documind-evidence/runtime.txt"
           from io import BytesIO

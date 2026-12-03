@@ -43,8 +43,15 @@ async function login(user) {
   return page
 }
 
+function observeResponse(page, predicate) {
+  const response = page.waitForResponse(predicate)
+  // A failed earlier browser action can leave multiple observers pending.
+  response.catch(() => {})
+  return response
+}
+
 function responseFor(page, path, method = 'GET') {
-  return page.waitForResponse(response =>
+  return observeResponse(page, response =>
     response.url() === `${api}${path}` && response.request().method() === method,
   )
 }
@@ -63,7 +70,7 @@ try {
   stage = 'signed upload and document registration'
   const signed = responseFor(page, '/documents/signed-url', 'POST')
   const registered = responseFor(page, '/documents/register', 'POST')
-  const uploaded = page.waitForResponse(response =>
+  const uploaded = observeResponse(page, response =>
     new URL(response.url()).pathname.startsWith('/storage/v1/object/upload/sign/') &&
     response.request().method() === 'PUT',
   )
@@ -95,7 +102,7 @@ try {
 
   stage = 'create conversation and authorized SSE'
   const created = responseFor(page, '/conversations', 'POST')
-  const streamResult = page.waitForResponse(response =>
+  const streamResult = observeResponse(page, response =>
     response.url().startsWith(`${api}/conversations/`) &&
     response.url().endsWith('/messages') && response.request().method() === 'POST',
   )
@@ -117,9 +124,14 @@ try {
   await citation.waitFor()
   completed.push(stage)
   await citation.click()
-  const moved = await page.waitForFunction(() =>
-    new URL(document.querySelector('object[type="application/pdf"]').data).hash === '#page=2'
-  , undefined, { timeout: 2500 }).then(() => true, () => false)
+  const moved = await page.waitForFunction(
+    () => {
+      const pdf = document.querySelector('object[type="application/pdf"]')
+      return pdf !== null && new URL(pdf.data).hash === '#page=2'
+    },
+    undefined,
+    { timeout: 2500 },
+  ).then(() => true, () => false)
 
   stage = 'conversation and citation persist after refresh'
   await page.waitForURL(url => url.searchParams.get('conversation') === conversationId)

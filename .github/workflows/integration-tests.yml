@@ -165,6 +165,59 @@ jobs:
             '{chat_exit: $chat, recovery_exit: $recovery}' > "$RUNNER_TEMP/documind-evidence/replay-groups.json"
           (( chat == 0 && recovery == 0 ))
 
+      - name: Authenticated browser against the disposable stack
+        id: browser
+        if: always() && steps.services.outcome == 'success' && !cancelled()
+        run: |
+          umask 077
+          browser="$RUNNER_TEMP/documind-browser"
+          mkdir -p "$browser"
+          jq_filter='{ANON_KEY, SERVICE_ROLE_KEY}'
+          sudo jq "$jq_filter" "$RUNNER_TEMP/documind-status.json" > "$browser/status.json"
+          browser_fixture="$RUNNER_TEMP/documind-browser-fixture"
+          mkdir -m 755 "$browser_fixture"
+          sudo chown 10001:10001 "$browser_fixture"
+          export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+          export NEXT_PUBLIC_SUPABASE_ANON_KEY="$(jq -er .ANON_KEY "$browser/status.json")"
+          export NEXT_PUBLIC_API_URL=http://127.0.0.1:18001
+          export NEXT_TELEMETRY_DISABLED=1
+          npm ci --prefix apps/web > "$RUNNER_TEMP/documind-web-install.log" 2>&1 \
+            || { echo 'Next.js dependency installation failed'; exit 1; }
+          npm install --prefix "$browser" --no-save playwright@1.65.2 > "$RUNNER_TEMP/documind-playwright.log" 2>&1
+          "$browser/node_modules/.bin/playwright" install chromium >> "$RUNNER_TEMP/documind-playwright.log" 2>&1 \
+            || { echo 'Playwright Chromium installation failed'; exit 1; }
+          cp apps/web/tests/real-service-browser.mjs "$browser"
+          npm run build --prefix apps/web > "$RUNNER_TEMP/documind-next-build.log" 2>&1 \
+            || { echo 'Next.js production build failed'; exit 1; }
+          apps/web/node_modules/.bin/next start apps/web --hostname 127.0.0.1 --port 3000 \
+            > "$RUNNER_TEMP/documind-next.log" 2>&1 &
+          web_pid=$!
+          trap 'kill "$web_pid" 2>/dev/null || true; docker rm -f documind-ci-browser >/dev/null 2>&1 || true' EXIT
+          docker run --rm --name documind-ci-browser --network host --memory=2g \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
+            --mount "type=bind,source=$browser_fixture,target=/browser" \
+            -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
+            "$CANDIDATE_IMAGE" sh -ec '
+              pip install --disable-pip-version-check --target /tmp/ci-deps "psycopg[binary]==3.3.9" "psutil==7.2.2" \
+                >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
+              PYTHONPATH=/tmp/ci-deps:/app python /ci/apps/api/benchmarks/verify_ci_integration.py browser
+            ' > "$RUNNER_TEMP/documind-evidence/browser-services.log" 2>&1 &
+          fixture_pid=$!
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/login >/dev/null
+          for attempt in {1..45}; do
+            [[ -f "$browser_fixture/ready" ]] && break
+            kill -0 "$fixture_pid" 2>/dev/null || break
+            sleep 1
+          done
+          [[ -f "$browser_fixture/ready" ]] || { echo 'Browser API and worker did not start'; exit 1; }
+          result=0
+          DOCUMIND_STATUS_FILE="$browser/status.json" DOCUMIND_BROWSER_DIR="$browser_fixture" \
+            node "$browser/real-service-browser.mjs" | tee "$RUNNER_TEMP/documind-evidence/browser.json" || result=$?
+          sudo touch "$browser_fixture/finished"
+          wait "$fixture_pid"
+          exit "$result"
+
       - name: Scan candidate image
         id: scan
         if: always() && steps.build.outcome == 'success' && !cancelled()
@@ -188,6 +241,9 @@ jobs:
             > "$RUNNER_TEMP/documind-evidence/sbom.cdx.json" 2> "$RUNNER_TEMP/documind-sbom.log" \
             || { rm -f "$RUNNER_TEMP/documind-evidence/sbom.cdx.json"; echo 'Candidate SBOM generation failed'; }
           jq -e '.SchemaVersion and (.Results | type == "array")' "$RUNNER_TEMP/documind-scan-raw.json" >/dev/null
+          jq '{SchemaVersion, ArtifactName, ArtifactType, Results: [.Results[] |
+              {Target, Class, Type, Vulnerabilities: (.Vulnerabilities // [])}]}' \
+            "$RUNNER_TEMP/documind-scan-raw.json" > "$RUNNER_TEMP/documind-evidence/vulnerabilities.json"
           jq --rawfile version "$RUNNER_TEMP/documind-scanner-version" '{
               scanner: ($version|rtrimstr("\n")),
               secret_findings: ([.Results[] | .Secrets[]?] | length),
@@ -209,15 +265,16 @@ jobs:
         if: always()
         env:
           REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+          BROWSER_OUTCOME: ${{ steps.browser.outcome }}
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
         run: |
           evidence="$RUNNER_TEMP/documind-evidence"
           mkdir -p "$evidence"
           if [[ -f "$RUNNER_TEMP/documind-start" ]]; then
             duration=$(( $(date +%s) - $(cat "$RUNNER_TEMP/documind-start") ))
-            jq -n --argjson seconds "$duration" --arg replay "$REPLAY_OUTCOME" --arg scan "$SCAN_OUTCOME" \
+            jq -n --argjson seconds "$duration" --arg replay "$REPLAY_OUTCOME" --arg scan "$SCAN_OUTCOME" --arg browser "$BROWSER_OUTCOME" \
               '{elapsed_seconds: $seconds, real_service_replay: $replay, image_scan: $scan,
-                browser: "unexecuted"}' > "$evidence/outcomes.json"
+                browser: $browser}' > "$evidence/outcomes.json"
           fi
           docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' \
             > "$evidence/container-snapshot.txt" || true

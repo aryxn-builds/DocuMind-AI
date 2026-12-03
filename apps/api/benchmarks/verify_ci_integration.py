@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +24,7 @@ from verify_runtime_recovery import (
 SUPABASE = "http://127.0.0.1:54321"
 QDRANT = "http://127.0.0.1:6333"
 ROOT = APP_DIR.parents[1]
+BROWSER_REPLAY = sys.argv[1:] == ["browser"]
 
 
 class LiveStorage:
@@ -64,6 +66,8 @@ class LiveFixture(Fixture):
         fixture = self
 
         class Handler(base):
+            do_OPTIONS = base.run_request
+
             def dispatch(self, raw):
                 path = urlsplit(self.path).path
                 method = self.command
@@ -102,6 +106,8 @@ class LiveFixture(Fixture):
                 if path.endswith("/points/delete") and fixture.vector_delete_fails:
                     return self.reply({"status": "Injected vector deletion failure"}, 503)
                 if path == "/rest/v1/rpc/ingestion_progress" and json.loads(raw)["p_stage"] == "parsing":
+                    if BROWSER_REPLAY:
+                        time.sleep(5)  # Keep the real progress state visible for at least one browser poll.
                     if fixture.pause("before_parsing"):
                         return
                 if path == "/rest/v1/rpc/ingestion_finish" and json.loads(raw)["p_error"] is None:
@@ -124,7 +130,9 @@ class LiveFixture(Fixture):
                     # Hold the acknowledgment after a real Qdrant commit.
                     fixture.pause("during_indexing")
                 self.send_response(result.status_code)
-                for name in ("content-type", "content-range", "preference-applied"):
+                for name in ("content-type", "content-range", "preference-applied",
+                             "access-control-allow-origin", "access-control-allow-methods",
+                             "access-control-allow-headers", "access-control-expose-headers", "vary"):
                     if name in result.headers:
                         self.send_header(name, result.headers[name])
                 self.send_header("Content-Length", str(len(result.content)))
@@ -339,7 +347,7 @@ def main():
 
         with ThreadingHTTPServer(("127.0.0.1", 0), fixture.handler()) as server:
             base = f"http://127.0.0.1:{server.server_port}"
-            port = local_port()
+            port = 18001 if BROWSER_REPLAY else local_port()
             budget = dict(requests_per_minute=100, requests_per_day=1000,
                           tokens_per_minute=1_000_000, tokens_per_day=10_000_000)
             env = system_env() | {
@@ -353,6 +361,7 @@ def main():
                     "gemini/gemini-embedding-2", "gemini/gemini-3.8-flash",
                     "gemini/gemini-3.6-flash", "gemini/*",
                 ), budget)),
+                "BACKEND_CORS_ORIGINS": '["http://127.0.0.1:3000"]' if BROWSER_REPLAY else '["http://localhost:3000"]',
                 "REQUEST_LIMITS": json.dumps({
                     "search": [1, 2], "upload": [30, 60], "register": [60, 120],
                     "chat": [12, 24], "retry": [12, 24],
@@ -384,6 +393,21 @@ def main():
                     identity = "/api/v1/me"
                     assert expect(alice.get(identity), 200, "verified JWT").json()["id"] == alice_id
                     expect(alice.get(identity, headers={"Authorization": "Bearer invalid"}), 401, "invalid JWT")
+                    if BROWSER_REPLAY:
+                        import pymupdf
+                        with pymupdf.open() as pdf:
+                            for page in range(1, 3):
+                                pdf.new_page().insert_textbox(
+                                    pymupdf.Rect(48, 48, 550, 180),
+                                    f"Synthetic browser audit page {page}. This text is long enough "
+                                    "for the worker to retain and index the physical page as a source.",
+                                )
+                            pdf.save("/browser/document.pdf")
+                        worker = [sys.executable, "-m", "app.ingestion_worker"]
+                        with process(worker, directory, env):
+                            Path("/browser/ready").touch()
+                            until(lambda: Path("/browser/finished").exists(), deadline=360)
+                        return
                     try:
                         run_cases(fixture, base, directory, client=alice, worker_env=env,
                                   inspect_ready=(lambda doc, submit: inspect_tenants(

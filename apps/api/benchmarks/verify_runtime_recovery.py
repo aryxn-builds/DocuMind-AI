@@ -445,6 +445,8 @@ def run_cases(fixture, base, cwd, selected=None, *, client=None, worker_env=None
     env = worker_env if worker_env is not None else (
         system_env() | {key: os.environ[key] for key in os.environ if key in WORKER_SETTINGS}
     )
+    if env.get("DOCUMIND_PHASE3_PROBE") == "isolated-linux":
+        command = [sys.executable, "/ci/apps/api/benchmarks/phase3_ci_worker.py"]
     if inspect_ready is not None:
         doc, _, _ = submit()
         with process(command, cwd, env):

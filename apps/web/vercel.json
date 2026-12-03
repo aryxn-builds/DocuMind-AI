@@ -3,7 +3,9 @@
   "git": {
     "deploymentEnabled": {
       "feature/phase-2-hardening": false,
-      "feature/phase-3-advanced-rag": false
+      "feature/phase-3-advanced-rag": false,
+      "feature/phase-3-compat-replay": false,
+      "feature/phase-3-qualification": false
     }
   }
 }

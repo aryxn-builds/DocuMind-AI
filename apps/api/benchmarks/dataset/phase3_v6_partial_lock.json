@@ -1,0 +1,96 @@
+{
+  "version": "synthetic-v6-partial-lock",
+  "documents": [
+    {
+      "id": "pumpbay",
+      "pages": [
+        "The relay usually resets after 38 seconds. Its spare part number has not been recorded.",
+        "The auxiliary relay resets after 65 seconds."
+      ]
+    },
+    {
+      "id": "workdeck",
+      "pages": [
+        "The loading gate closes at 17:46. No rated cable load was recorded.",
+        "The spare loading gate opens at 08:29."
+      ]
+    },
+    {
+      "id": "mixroom",
+      "pages": [
+        "The mixing tank holds 94 liters. The tank heater stops at 49 degrees Celsius."
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "qual-lock-relay",
+      "split": "held-out",
+      "category": "partial",
+      "document": "pumpbay",
+      "question": "How many seconds does the relay take to reset, and what spare part number was recorded?",
+      "evidence": [
+        [
+          "pumpbay",
+          1,
+          "38 seconds"
+        ],
+        [
+          "pumpbay",
+          1,
+          "spare part number has not been recorded"
+        ]
+      ],
+      "expected_state": "partial"
+    },
+    {
+      "id": "qual-lock-gate",
+      "split": "held-out",
+      "category": "partial",
+      "document": "workdeck",
+      "question": "When does the loading gate close, and what rated cable load was recorded?",
+      "evidence": [
+        [
+          "workdeck",
+          1,
+          "17:46"
+        ],
+        [
+          "workdeck",
+          1,
+          "No rated cable load was recorded."
+        ]
+      ],
+      "expected_state": "partial"
+    },
+    {
+      "id": "qual-lock-mixing",
+      "split": "held-out",
+      "category": "multi-part",
+      "document": "mixroom",
+      "question": "How many liters does the mixing tank hold, and what temperature stops the tank heater?",
+      "evidence": [
+        [
+          "mixroom",
+          1,
+          "94 liters"
+        ],
+        [
+          "mixroom",
+          1,
+          "49 degrees Celsius"
+        ]
+      ],
+      "expected_state": "sufficient"
+    },
+    {
+      "id": "qual-lock-missing",
+      "split": "held-out",
+      "category": "missing",
+      "document": "mixroom",
+      "question": "Who approved the material invoice?",
+      "evidence": [],
+      "expected_state": "insufficient"
+    }
+  ]
+}

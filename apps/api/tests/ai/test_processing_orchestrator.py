@@ -1,11 +1,15 @@
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from qdrant_client import QdrantClient, models
 
 from app.ai import processing_orchestrator as module
-from app.ai.models import Chunk
+from app.ai.experimental_chunking import chunk_document
+from app.ai.models import BlockType, Chunk, DocumentBlock, NormalizedDocument
+from app.ai.qdrant_service import QdrantService
 
 
 @pytest.fixture
@@ -116,3 +120,59 @@ def test_replaced_object_during_download_is_rejected(pipeline, monkeypatch):
         worker.run(job)
     adapter.parse.assert_not_called()
     repo.finish.assert_not_called()
+
+
+def test_worker_can_publish_advanced_chunks_and_clean_previous_attempt(pipeline, monkeypatch):
+    from app.schemas.chat import SearchRequest
+    from app.services import retrieval_service as retrieval
+
+    worker, job, repo, adapter = pipeline
+    owner, doc_id, stale_attempt = job["user_id"], job["document_id"], job["attempt_id"]
+    active_attempt = str(uuid4())
+    adapter.parse.return_value = NormalizedDocument(
+        doc_id, owner, "", "application/pdf", 3, "Synthetic",
+        [DocumentBlock("page-three", BlockType.TEXT, "Synthetic evidence", 3)], {},
+    )
+    worker.vision_service.enrich.side_effect = lambda document: document
+    worker.chunker.chunk = lambda document: chunk_document(document).chunks
+    worker.embedding_service.embed.side_effect = lambda chunks, **_: [
+        (chunk, [0.1] * 768) for chunk in chunks
+    ]
+    store = QdrantService()
+    worker.qdrant_service = store
+    with closing(QdrantClient(":memory:")) as client:
+        client.create_collection(store.COLLECTION_NAME, vectors_config=models.VectorParams(
+            size=768, distance=models.Distance.COSINE,
+        ))
+        store.client = client
+        store._initialized = True
+
+        worker.run(job)
+        second = dict(job, attempt_id=active_attempt)
+        worker.run(second)
+        worker.run(second)
+        assert client.count(store.COLLECTION_NAME, exact=True).count == 2
+        assert repo.finish.call_args_list[-1].kwargs["chunks"] == repo.finish.call_args_list[-2].kwargs["chunks"]
+
+        rejected = str(uuid4())
+        repo.finish.return_value = False
+        with pytest.raises(module.LeaseLost):
+            worker.run(dict(job, attempt_id=rejected))
+        assert client.count(store.COLLECTION_NAME, exact=True).count == 3
+        monkeypatch.setattr(retrieval.document_repository, "ready_vector_generations", lambda *_: [
+            {"id": doc_id, "ingestion_generation": active_attempt},
+        ])
+        monkeypatch.setattr(retrieval.query_cache, "get_or_embed", lambda *_: [0.1] * 768)
+        service = retrieval.RetrievalService()
+        service.qdrant_service = store
+        response = service.search(owner, SearchRequest(query="Synthetic evidence", document_id=doc_id, page_numbers=[3]))
+        assert len(response.results) == 1
+        assert str(response.results[0].chunk_id) == repo.finish.call_args_list[-2].kwargs["chunks"][0]["id"]
+        store.delete_by_document(doc_id, owner, generation=rejected)
+        store.delete_by_document(doc_id, owner, generation=stale_attempt)
+        points, _ = client.scroll(store.COLLECTION_NAME, with_payload=True)
+        assert [(p.payload["ingestion_generation"], p.payload["page_number"]) for p in points] == [
+            (active_attempt, 3),
+        ]
+        store.delete_by_document(doc_id, owner)
+        assert client.count(store.COLLECTION_NAME, exact=True).count == 0

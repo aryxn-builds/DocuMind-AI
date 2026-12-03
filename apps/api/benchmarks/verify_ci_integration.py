@@ -367,6 +367,8 @@ def main():
                     "chat": [12, 24], "retry": [12, 24],
                 }),
             }
+            if sys.argv[1:] == ["recovery"]:
+                env["DOCUMIND_PHASE3_PROBE"] = "isolated-linux"
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:

@@ -1,16 +1,15 @@
 name: Isolated Linux integration
 
 on:
-  workflow_dispatch:
   push:
     branches:
-      - feature/phase-2-hardening
+      - feature/phase-3-qualification
 
 permissions:
   contents: read
 
 concurrency:
-  group: isolated-linux-integration
+  group: isolated-linux-phase3-qualification
   cancel-in-progress: false
 
 defaults:
@@ -20,15 +19,11 @@ defaults:
 jobs:
   integration:
     if: >-
-      github.event.repository.private == false && (
-        (github.repository == 'aryxn-builds/DocuMind-AI' &&
-          github.event_name == 'push' &&
-          github.ref == 'refs/heads/feature/phase-2-hardening' &&
-          !github.event.deleted) ||
-        (github.repository != 'aryxn-builds/DocuMind-AI' &&
-          github.event_name == 'workflow_dispatch' &&
-          vars.DOCUMIND_EPHEMERAL_CI == 'true')
-      )
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/feature/phase-3-qualification' &&
+      github.repository == 'aryxn-builds/DocuMind-AI' &&
+      github.event.repository.private == false &&
+      !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -143,6 +138,17 @@ jobs:
           docker run -d --name documind-ci-qdrant --memory=1g \
             -e QDRANT__TELEMETRY_DISABLED=true -p 127.0.0.1:6333:6333 "$QDRANT_IMAGE" >/dev/null
           curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:6333/readyz >/dev/null
+
+      - name: Check Qdrant Server named vectors, indexes, filters and generation cleanup
+        id: phase3_qdrant
+        if: steps.services.outcome == 'success'
+        continue-on-error: true
+        run: |
+          docker run --rm --network host --memory=1g \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
+            -e GITHUB_ACTIONS=true "$CANDIDATE_IMAGE" \
+            python /ci/apps/api/benchmarks/phase3_qdrant_probe.py \
+            | tee "$RUNNER_TEMP/documind-evidence/phase3-qdrant.json"
 
       - name: Prepare CI harness dependencies outside the candidate
         if: steps.services.outcome == 'success'
@@ -294,6 +300,12 @@ jobs:
             all(.configuration_findings[]; .severity != "CRITICAL" and .severity != "HIGH") and
             all(.vulnerabilities[]; .severity != "CRITICAL" and .severity != "HIGH")' \
             "$RUNNER_TEMP/documind-evidence/scan.json" >/dev/null
+
+      - name: Enforce native Qdrant qualification
+        if: always() && !cancelled()
+        env:
+          PHASE3_QDRANT_OUTCOME: ${{ steps.phase3_qdrant.outcome }}
+        run: test "$PHASE3_QDRANT_OUTCOME" = success
 
       - name: Record results and release temporary services
         if: always()

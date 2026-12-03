@@ -184,6 +184,7 @@ async def test_groq_4xx_no_gemini_fallback():
     AIGateway._groq_permanently_failed = False
     for status_code in _GROQ_NO_RETRY_STATUS:
         gw = AIGateway()
+        gw.groq_api_key = "synthetic-groq-key"
         gw.gemini_api_key = "fake-gemini-key"  # Gemini is available
         gw.groq_client = MagicMock()  # groq client exists so primary path is attempted
 

@@ -19,6 +19,7 @@ const docs = new Map();
 const conversations = new Map();
 const evidence = [];
 let listRequests = 0;
+let ingestionAccepting = true;
 
 function session(email) {
   const user = {
@@ -68,7 +69,8 @@ async function handler(req, res) {
   if (parts[2] === 'documents') {
     if (parts.length === 3) {
       listRequests += 1;
-      return reply(200, { documents: [...docs.values()].filter(row => row.user_id === user.id && row.status !== 'pending'), next_cursor: null });
+      return reply(200, { documents: [...docs.values()].filter(row => row.user_id === user.id && row.status !== 'pending'),
+        next_cursor: null, ingestion_accepting: ingestionAccepting });
     }
     if (parts[3] === 'signed-url') {
       const id = randomUUID();
@@ -156,23 +158,35 @@ async function run() {
     const firstEmail = 'browser-owner@example.test';
     const owner = await login(firstEmail);
     evidence.push('redirect-and-login');
+    await owner.locator('input[type=file]:enabled').waitFor({ state: 'attached' });
     await owner.locator('input[type=file]').setInputFiles({
       name: 'Synthetic browser.pdf', mimeType: 'application/pdf', buffer: pdf,
     });
-    await owner.getByText(/^queued$/i).waitFor();
+    await owner.getByText('Queued for a worker').waitFor();
     const doc = [...docs.values()][0];
     await owner.reload();
-    await owner.getByText(/^queued$/i).waitFor();
+    await owner.getByText('Queued for a worker').waitFor();
     doc.status = 'failed';
-    await owner.getByText('Processing failed. You can try again.').waitFor();
+    await owner.getByText('Processing failed.', { exact: true }).waitFor();
     await owner.getByRole('button', { name: 'Retry' }).click();
-    await owner.getByText(/^queued$/i).waitFor();
+    await owner.getByText('Queued for a worker').waitFor();
     doc.status = 'ready';
     await owner.getByRole('link', { name: 'Ask AI' }).waitFor();
     const expectedLists = listRequests;
     await new Promise(resolve => setTimeout(resolve, 4500));
     assert.equal(listRequests, expectedLists, 'Polling stops after ready');
     evidence.push('upload-register-refresh-failure-retry-ready-terminal-polling');
+    ingestionAccepting = false;
+    const failedDocumentId = randomUUID();
+    docs.set(failedDocumentId, { ...doc, id: failedDocumentId, status: 'failed', original_filename: 'Failed fixture.pdf' });
+    await owner.reload();
+    await owner.getByText(/Document ingestion is temporarily unavailable/).waitFor();
+    assert.equal(await owner.getByRole('button', { name: 'Upload Document' }).isDisabled(), true);
+    await owner.getByText('Failed fixture.pdf', { exact: true }).waitFor();
+    assert.equal(await owner.getByRole('button', { name: 'Retry', exact: true }).count(), 0);
+    docs.delete(failedDocumentId);
+    ingestionAccepting = true;
+    evidence.push('disabled-ingestion-keeps-ready-documents');
     await owner.getByRole('link', { name: 'Ask AI' }).click();
     await owner.locator('object[type="application/pdf"]').waitFor();
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic question');

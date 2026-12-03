@@ -104,6 +104,7 @@ try {
     new URL(response.url()).pathname.startsWith('/storage/v1/object/upload/sign/') &&
     response.request().method() === 'PUT',
   )
+  await page.locator('input[type=file]:enabled').waitFor({ state: 'attached' })
   await page.locator('input[type=file]').setInputFiles({
     name: filename, mimeType: 'application/pdf',
     buffer: await readFile(join(process.env.DOCUMIND_BROWSER_DIR, 'document.pdf')),
@@ -205,7 +206,6 @@ try {
   await composer.press('Enter')
   check((await (await nextAnswer).text()).trimEnd().endsWith('data: [DONE]'))
   const firstPage = page.getByRole('button', { name: /^Go to page 1 in / })
-  const secondPage = page.getByRole('button', { name: /^Go to page 2 in / })
   await firstPage.click()
   await expectPhysicalPage(page, viewer, 1)
   await page.evaluate(() => {

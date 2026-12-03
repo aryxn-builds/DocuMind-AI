@@ -5,6 +5,8 @@ All settings are loaded from environment variables (via .env file in development
 Never hardcode secrets here.
 """
 
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -120,6 +122,7 @@ class Settings(BaseSettings):
     max_pages: int = Field(default=500, description="Document page limit.")
     max_vision_calls_per_doc: int = Field(default=20, description="Gemini budget per document.")
     processing_timeout_seconds: int = Field(default=300, ge=1)
+    ingestion_execution_mode: Literal["dedicated_worker", "disabled"] = "dedicated_worker"
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
     ingestion_user_concurrency: int = Field(default=1, ge=1, le=4)
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)

@@ -4,8 +4,9 @@ DocuMind AI — Documents Endpoints.
 
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.core.config import settings
 from app.core.security import get_current_user
 from app.repositories import document_repository, job_repository
 from app.schemas.document import (
@@ -21,6 +22,14 @@ from app.services import document_service
 from app.services.quota_service import admit_request
 
 router = APIRouter()
+
+
+def require_ingestion_enabled() -> None:
+    if settings.ingestion_execution_mode == "disabled":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document ingestion is temporarily unavailable.",
+        )
 
 
 @router.get(
@@ -57,7 +66,6 @@ def get_document_debug_status(
     """
     doc = document_repository.get_document_by_id(document_id, user_id)
     if not doc:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Document not found.")
 
     job = job_repository.get_job_by_document(document_id, user_id)
@@ -95,6 +103,7 @@ def get_signed_url(
     The response includes the `file_path` you must use when uploading, as well as the
     `document_id` to use during the registration step.
     """
+    require_ingestion_enabled()
     admit_request("upload", user_id, request.file_size_bytes)
     return document_service.get_upload_url(user_id=user_id, request=request)
 
@@ -110,12 +119,14 @@ def register_document(
     user_id: str = Depends(get_current_user),
 ):
     """Verify the upload and durably register one ingestion job."""
+    require_ingestion_enabled()
     admit_request("register", user_id)
     return document_service.register_document(user_id=user_id, request=request)
 
 
 @router.post("/{document_id}/retry", response_model=DocumentRegisterResponse)
 def retry_document(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
+    require_ingestion_enabled()
     admit_request("retry", user_id)
     return document_service.control_ingestion(user_id, document_id, "retry")
 

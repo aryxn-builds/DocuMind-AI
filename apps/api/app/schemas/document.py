@@ -149,6 +149,7 @@ class DocumentListResponse(BaseModel):
     documents: list[DocumentResponse]
     next_cursor: str | None = None
     total: int
+    ingestion_accepting: bool
 
 
 # ===========================================================================

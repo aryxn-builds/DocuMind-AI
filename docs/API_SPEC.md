@@ -6,6 +6,8 @@ Conversation creation requires an owned and available explicit `document_id` whe
 
 With Phase 2 admission enabled, search, chat, upload, registration and retry can return `429` before work starts. Time-window and stream saturation responses include `Retry-After` where known. Ledger or missing provider policy failures surface as unavailable. SSE generation failures send one sanitized error frame and stop. Successful streams still emit `[DONE]`. Responses expose `X-Request-ID`.
 
+With `INGESTION_EXECUTION_MODE=disabled`, authenticated upload signing, registration and retry return `503` before quota admission. The document list includes `ingestion_accepting` to indicate whether the API accepts new work. This field describes intake configuration. Worker health is observed independently.
+
 Reviewed 1 December 2026. Business endpoints use `/api/v1` and require a Supabase bearer JWT. Route declarations and request schemas are authoritative. The v1 logical design further down includes proposed endpoints.
 
 | Method and path | Current behavior |

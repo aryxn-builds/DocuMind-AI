@@ -5,6 +5,7 @@ import pytest
 from fastapi import HTTPException
 from postgrest import SyncPostgrestClient
 
+from app.core.config import settings
 from app.repositories import document_repository
 from app.services.document_service import list_documents
 
@@ -65,3 +66,13 @@ def test_invalid_cursor_is_rejected_before_postgrest(documents_fixture):
         list_documents(user, cursor=f"{timestamp}|invalid")
     assert error.value.status_code == 400
     assert requests == []
+
+
+def test_disabled_ingestion_still_lists_owned_ready_documents(documents_fixture, monkeypatch):
+    user, _, rows, requests = documents_fixture
+    monkeypatch.setattr(settings, "ingestion_execution_mode", "disabled")
+    result = list_documents(user, limit=1)
+    assert result.ingestion_accepting is False
+    assert result.documents[0].status == "ready"
+    assert str(result.documents[0].id) == rows[0]["id"]
+    assert requests[0]["user_id"] == f"eq.{user}"

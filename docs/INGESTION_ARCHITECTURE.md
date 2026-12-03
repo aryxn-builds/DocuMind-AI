@@ -1,5 +1,7 @@
 # Durable document ingestion
 
+The API uses the [deployment profile](DEPLOYMENT.md#free-cloud-worker) to accept intake for a dedicated worker or reject new work during an ingestion pause. The pause preserves stored documents and the existing queue. The worker refuses to start in the disabled profile, and its claim, lease, fencing and recovery protocol continues to govern the dedicated profile.
+
 ## Phase 1 design briefing
 
 The dashboard calls `get_upload_url` in `document_service.py`, receives a signed URL for an owned object path, uploads directly to Supabase Storage, and calls `register_document`. Registration originally updated the pending document, inserted `processing_jobs`, and attached `run_as_background_task` in separate steps. Starlette schedules a synchronous callback in its thread pool after sending the HTTP response. A thread shares the API process memory and lifetime. A coroutine cooperatively yields on asynchronous I/O in a process. A separate worker process has its own memory and lifecycle and can be restarted independently.

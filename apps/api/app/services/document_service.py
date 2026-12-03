@@ -258,7 +258,8 @@ def list_documents(
     return DocumentListResponse(
         documents=documents,
         next_cursor=next_cursor,
-        total=len(documents)
+        total=len(documents),
+        ingestion_accepting=settings.ingestion_execution_mode == "dedicated_worker",
     )
 
 

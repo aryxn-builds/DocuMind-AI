@@ -48,7 +48,32 @@ The free setup has one API instance, cold starts, limited CPU/RAM, and dependenc
 
 ## Free cloud worker
 
-Use the existing eligible Next.js and FastAPI services with the migrated demo Supabase queue. Run the independent worker on existing hardware only when processing the demo's synthetic inputs. Render Free web services can sleep after 15 idle minutes, have 512 MB of RAM, and lack a free dedicated background-worker service. API sleep or worker downtime leaves queued rows intact. The Qdrant workflow is manually dispatched for diagnosis. [Provider limits](FREE_TIER_LIMITS.md) · [Render Free](https://render.com/docs/free)
+Render Free web services can sleep after 15 idle minutes, have 512 MB of RAM, and lack a free dedicated background-worker service. Run the independent worker on existing hardware against a separate migrated synthetic environment. Keep one worker with one active child for the local demo. The Qdrant workflow is manually dispatched for diagnosis. [Provider limits](FREE_TIER_LIMITS.md) · [Render Free](https://render.com/docs/free)
+
+| `INGESTION_EXECUTION_MODE` | API and worker behavior |
+| --- | --- |
+| `dedicated_worker` (default) | The API accepts authenticated upload, registration and retry under the existing quota policy. Start a separate worker against the same migrated environment. The dashboard describes queued work as waiting for a worker. Leases, fencing and retry budgets cover interruption. |
+| `disabled` | Use for the hosted API when no qualified consumer is available. Upload signing, registration and retry return a generic 503 before using quota, Storage or the queue. Document list responses advertise intake availability to the dashboard. The worker entry point exits before claiming work. Owner-scoped reads and existing cancel/delete behavior remain available. |
+
+On-demand processing stays out of the hosted profile. A local run sampled 324.4 MiB for one worker process tree under one synthetic workload. The free API shares its full 512 MB limit with anything run beside it. Lease recovery also requires a live consumer after an interruption. Existing queued rows survive an intake pause. To resume, verify queue compatibility and start the dedicated worker under the approved profile before reopening intake.
+
+### Hosted demo upload hold
+
+Preload a small synthetic corpus using the isolated local worker before the hosted demo opens. Run the hosted API with intake disabled and no worker process. Supabase's existing document-bucket policies also permit direct user-owned writes. A full upload hold needs the following restrictive policies in the exact approved demo project, after recording current policies and rehearsing their effect against an isolated copy. The transaction needs Checkpoint C approval in a hosted environment.
+
+```sql
+begin;
+create policy documind_demo_hold_document_uploads
+  on storage.objects as restrictive for insert to anon, authenticated
+  with check (bucket_id <> 'documents');
+create policy documind_demo_hold_document_updates
+  on storage.objects as restrictive for update to anon, authenticated
+  using (bucket_id <> 'documents')
+  with check (bucket_id <> 'documents');
+commit;
+```
+
+Allow previously issued service-role upload grants to expire before opening the demo. Supabase documents a two-hour signed-upload lifetime. Check direct upload and overwrite denial with a synthetic authenticated user, owner-scoped read and citation navigation, other bucket behavior where applicable, and zero new queue entries. Hosting controls and that verification are required for the demo gate. For an approved rollback to dedicated ingestion, drop only these two named policies after the operator verifies worker health and deployment compatibility. [Supabase Storage access control](https://supabase.com/docs/guides/storage/security/access-control) · [Signed upload lifetime](https://supabase.com/docs/reference/javascript/storage-from-createsigneduploadurl)
 
 ## Cutover, rollback and recovery
 

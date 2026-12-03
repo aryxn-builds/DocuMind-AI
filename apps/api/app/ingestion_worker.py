@@ -254,6 +254,8 @@ def run_worker(stop: threading.Event) -> None:
 
 
 def main() -> None:
+    if settings.ingestion_execution_mode == "disabled":
+        raise SystemExit("Document ingestion is disabled. Start the worker with dedicated_worker mode.")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     stop = threading.Event()

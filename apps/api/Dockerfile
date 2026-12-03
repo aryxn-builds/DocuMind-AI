@@ -1,4 +1,4 @@
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 WORKDIR /app
 
@@ -9,15 +9,21 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --create-home app
 
+FROM base AS builder
 COPY requirements.txt .
 
 RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
-    && python -m pip install --no-cache-dir -r requirements.txt
+    && python -m pip install --no-cache-dir --prefix /install -r requirements.txt
 
 ARG INSTALL_VALKEY_CLIENT=false
 COPY requirements-cache.txt .
-RUN if [ "$INSTALL_VALKEY_CLIENT" = "true" ]; then pip install --no-cache-dir -r requirements-cache.txt; fi
+RUN if [ "$INSTALL_VALKEY_CLIENT" = "true" ]; then PYTHONPATH=/install/lib/python3.12/site-packages python -m pip install --no-cache-dir --prefix /install -r requirements-cache.txt; fi
 
+RUN PYTHONPATH=/install/lib/python3.12/site-packages python -m pip check
+
+FROM base AS runtime
+RUN python -m pip uninstall --yes pip
+COPY --from=builder /install/ /usr/local/
 COPY app ./app
 
 ENV PYTHONPATH=/app

@@ -85,9 +85,9 @@ jobs:
           trap - EXIT
           docker run --rm --network none "$CANDIDATE_IMAGE" sh -ec '
             if command -v mount >/dev/null; then exit 1; fi
-            python -m pip --version
+            if python -c "import pip" 2>/dev/null; then exit 1; fi
+            echo "Neither mount nor pip is installed in the runtime"
           ' | tee "$RUNNER_TEMP/documind-evidence/runtime-tools.txt"
-          docker run --rm --network none "$CANDIDATE_IMAGE" pip check
           docker run --rm -i --network none "$CANDIDATE_IMAGE" python - <<'PY' | tee "$RUNNER_TEMP/documind-evidence/runtime.txt"
           from io import BytesIO
 
@@ -119,7 +119,14 @@ jobs:
           print("PDF parsing, rendering, image extraction and DOCX passed")
           PY
           docker run --rm --network none "$CANDIDATE_IMAGE" dpkg-query -W > "$RUNNER_TEMP/documind-evidence/os-packages.txt"
-          docker run --rm --network none "$CANDIDATE_IMAGE" pip list --format=json > "$RUNNER_TEMP/documind-evidence/python-packages.json"
+          docker run --rm --network none "$CANDIDATE_IMAGE" python -c '
+          import importlib.metadata as m
+          import json
+          print(json.dumps(sorted(
+              ({"name": d.metadata["Name"], "version": d.version} for d in m.distributions()),
+              key=lambda d: d["name"].lower(),
+          )))
+          ' > "$RUNNER_TEMP/documind-evidence/python-packages.json"
 
       - name: Start fresh Supabase and Qdrant Server
         id: services
@@ -136,6 +143,19 @@ jobs:
           docker run -d --name documind-ci-qdrant --memory=1g \
             -e QDRANT__TELEMETRY_DISABLED=true -p 127.0.0.1:6333:6333 "$QDRANT_IMAGE" >/dev/null
           curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:6333/readyz >/dev/null
+
+      - name: Prepare CI harness dependencies outside the candidate
+        if: steps.services.outcome == 'success'
+        run: |
+          mkdir -p "$RUNNER_TEMP/documind-ci-deps"
+          base_image=$(awk '$1 == "FROM" {print $2; exit}' apps/api/Dockerfile)
+          docker run --rm \
+            --mount "type=bind,source=$RUNNER_TEMP/documind-ci-deps,target=/ci-deps" \
+            "$base_image" sh -ec '
+              python -m pip install --no-cache-dir --upgrade "pip==26.3" &&
+              python -m pip install --no-cache-dir --target /ci-deps "psycopg[binary]==3.3.9" "psutil==7.2.2"
+            ' > "$RUNNER_TEMP/documind-harness-install.log" 2>&1 \
+            || { echo 'Harness dependency installation failed'; exit 1; }
 
       - name: Real-service replay
         id: replay
@@ -154,12 +174,10 @@ jobs:
             docker run --rm --name documind-ci-api --network host --memory=2g \
               --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
               --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/documind-ci-deps,target=/ci-deps,readonly" \
               -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
-              "$CANDIDATE_IMAGE" sh -ec '
-                pip install --disable-pip-version-check --target /tmp/ci-deps "psycopg[binary]==3.3.9" "psutil==7.2.2" \
-                  >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
-                PYTHONPATH=/tmp/ci-deps:/app python /ci/apps/api/benchmarks/verify_ci_integration.py "$1"
-              ' sh "$mode"
+              -e PYTHONPATH=/ci-deps:/app "$CANDIDATE_IMAGE" \
+              python /ci/apps/api/benchmarks/verify_ci_integration.py "$mode"
           }
           chat=0
           recovery=0
@@ -200,13 +218,11 @@ jobs:
           docker run --rm --name documind-ci-browser --network host --memory=2g \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/ci,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/documind-status.json,target=/status.json,readonly" \
+              --mount "type=bind,source=$RUNNER_TEMP/documind-ci-deps,target=/ci-deps,readonly" \
             --mount "type=bind,source=$browser_fixture,target=/browser" \
             -e GITHUB_ACTIONS=true -e DOCUMIND_SUPABASE_STATUS=/status.json \
-            "$CANDIDATE_IMAGE" sh -ec '
-              pip install --disable-pip-version-check --target /tmp/ci-deps "psycopg[binary]==3.3.9" "psutil==7.2.2" \
-                >/dev/null 2>&1 || { echo "Harness dependency installation failed"; exit 1; }
-              PYTHONPATH=/tmp/ci-deps:/app python /ci/apps/api/benchmarks/verify_ci_integration.py browser
-            ' > "$RUNNER_TEMP/documind-evidence/browser-services.log" 2>&1 &
+            -e PYTHONPATH=/ci-deps:/app "$CANDIDATE_IMAGE" \
+            python /ci/apps/api/benchmarks/verify_ci_integration.py browser > "$RUNNER_TEMP/documind-evidence/browser-services.log" 2>&1 &
           fixture_pid=$!
           curl -fsS --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/login >/dev/null
           for attempt in {1..45}; do

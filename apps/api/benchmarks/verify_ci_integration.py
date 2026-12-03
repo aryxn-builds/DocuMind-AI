@@ -203,6 +203,36 @@ def verify_migration(fixture, owner, other):
             conn.execute("ROLLBACK")
 
 
+def inspect_disabled_ingestion(directory, env, alice, bob, document):
+    port = local_port()
+    base = f"http://127.0.0.1:{port}"
+    command = [sys.executable, "-m", "uvicorn", "app.main:app",
+               "--host", "127.0.0.1", "--port", str(port), "--no-access-log"]
+    documents = "/api/v1/documents"
+    upload = {"filename": "fixture.pdf", "file_type": "application/pdf", "file_size_bytes": 14}
+    register = {
+        "document_id": document, "file_path": f"fixture/{document}/fixture.pdf",
+        "original_filename": upload["filename"], "file_type": upload["file_type"],
+        "file_size_bytes": upload["file_size_bytes"],
+    }
+    with process(command, directory, env | {"INGESTION_EXECUTION_MODE": "disabled"}):
+        def ready():
+            try:
+                return alice.get(base + "/ready").status_code == 200
+            except httpx.TransportError:
+                return False
+
+        until(ready)
+        result = expect(alice.get(base + documents + "/"), 200, "disabled intake document list").json()
+        assert result["ingestion_accepting"] is False
+        assert any(doc["id"] == document and doc["status"] == "ready" for doc in result["documents"])
+        expect(bob.get(f"{base}{documents}/{document}"), 404, "disabled intake foreign document")
+        for path, payload in (("signed-url", upload), ("register", register), (f"{document}/retry", None)):
+            result = expect(alice.post(f"{base}{documents}/{path}", json=payload), 503, "disabled intake")
+            assert result.json() == {"detail": "Document ingestion is temporarily unavailable."}
+    print(json.dumps({"passed": ["disabled ingestion preserves scoped access and rejects new intake"]}), flush=True)
+
+
 def inspect_tenants(fixture, status, alice, bob, bob_token, document, submit):
     collection = expect(
         fixture.transport.get(QDRANT + "/collections/document_chunks"), 200, "Qdrant collection",
@@ -411,11 +441,15 @@ def main():
                             Path("/browser/ready").touch()
                             until(lambda: Path("/browser/finished").exists(), deadline=360)
                         return
+                    def inspect_ready(doc, submit):
+                        inspect_disabled_ingestion(directory, env, alice, bob, doc)
+                        inspect_tenants(fixture, status, alice, bob, bob_token, doc, submit)
+
                     try:
-                        run_cases(fixture, base, directory, client=alice, worker_env=env,
-                                  inspect_ready=(lambda doc, submit: inspect_tenants(
-                                      fixture, status, alice, bob, bob_token, doc, submit,
-                                  )) if sys.argv[1:] == ["chat"] else None)
+                        run_cases(
+                            fixture, base, directory, client=alice, worker_env=env,
+                            inspect_ready=inspect_ready if sys.argv[1:] == ["chat"] else None,
+                        )
                     finally:
                         api_log.seek(0)
                         # Match only the permitted structured fields. Provider bodies and DB details stay local.

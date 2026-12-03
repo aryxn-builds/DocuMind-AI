@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - feature/phase-2-hardening
+      - release/v1-stable
 
 permissions:
   contents: read
@@ -23,7 +24,8 @@ jobs:
       github.event.repository.private == false && (
         (github.repository == 'aryxn-builds/DocuMind-AI' &&
           github.event_name == 'push' &&
-          github.ref == 'refs/heads/feature/phase-2-hardening' &&
+          (github.ref == 'refs/heads/feature/phase-2-hardening' ||
+           github.ref == 'refs/heads/release/v1-stable') &&
           !github.event.deleted) ||
         (github.repository != 'aryxn-builds/DocuMind-AI' &&
           github.event_name == 'workflow_dispatch' &&
@@ -77,7 +79,8 @@ jobs:
         id: image_smoke
         run: |
           docker run --rm --network none "$CANDIDATE_IMAGE" id -u | grep -x 10001
-          docker run -d --rm --name documind-ci-startup --network host -e PORT=18000 "$CANDIDATE_IMAGE" >/dev/null
+          docker run -d --rm --name documind-ci-startup --network host -e PORT=18000 \
+            -e INGESTION_EXECUTION_MODE=disabled "$CANDIDATE_IMAGE" >/dev/null
           trap 'docker stop --time 5 documind-ci-startup >/dev/null 2>&1 || true' EXIT
           curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/health >/dev/null
           curl -fsS http://127.0.0.1:18000/ready >/dev/null
@@ -85,9 +88,18 @@ jobs:
           trap - EXIT
           docker run --rm --network none "$CANDIDATE_IMAGE" sh -ec '
             if command -v mount >/dev/null; then exit 1; fi
+            if command -v infocmp >/dev/null; then exit 1; fi
             if python -c "import pip" 2>/dev/null; then exit 1; fi
-            echo "Neither mount nor pip is installed in the runtime"
+            test ! -x /usr/lib/systemd/systemd-homed
+            if perl -MArchive::Tar -e "1" 2>/dev/null; then exit 1; fi
+            echo "mount, infocmp, pip, systemd-homed and Perl Archive::Tar are unavailable in the runtime"
           ' | tee "$RUNNER_TEMP/documind-evidence/runtime-tools.txt"
+          rc=0
+          docker run --rm --network none -e INGESTION_EXECUTION_MODE=disabled \
+            "$CANDIDATE_IMAGE" python -m app.ingestion_worker > "$RUNNER_TEMP/documind-disabled-worker.log" 2>&1 || rc=$?
+          test "$rc" -eq 1
+          grep -Fx "Document ingestion is disabled. Start the worker with dedicated_worker mode." \
+            "$RUNNER_TEMP/documind-disabled-worker.log" >> "$RUNNER_TEMP/documind-evidence/runtime-tools.txt"
           docker run --rm -i --network none "$CANDIDATE_IMAGE" python - <<'PY' | tee "$RUNNER_TEMP/documind-evidence/runtime.txt"
           from io import BytesIO
 

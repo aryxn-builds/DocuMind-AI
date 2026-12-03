@@ -3,7 +3,8 @@
   "git": {
     "deploymentEnabled": {
       "feature/phase-2-hardening": false,
-      "feature/phase-3-advanced-rag": false
+      "feature/phase-3-advanced-rag": false,
+      "release/v1-stable": false
     }
   }
 }

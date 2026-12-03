@@ -22,7 +22,8 @@ RUN if [ "$INSTALL_VALKEY_CLIENT" = "true" ]; then PYTHONPATH=/install/lib/pytho
 RUN PYTHONPATH=/install/lib/python3.12/site-packages python -m pip check
 
 FROM base AS runtime
-RUN python -m pip uninstall --yes pip
+# Remove the unused vulnerable infocmp executable while retaining ncurses libraries.
+RUN python -m pip uninstall --yes pip && rm -f /usr/bin/infocmp
 COPY --from=builder /install/ /usr/local/
 COPY app ./app
 

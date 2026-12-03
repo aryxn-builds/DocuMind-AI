@@ -1,0 +1,53 @@
+name: Authorization hotfix image qualification
+
+on:
+  push:
+    branches: [qualification/auth-hotfix]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    if: github.event.repository.private == false && github.repository == 'aryxn-builds/DocuMind-AI' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HOTFIX_SHA: 49680eab8665d55cb3c1e92166704a0bb12d5181
+      IMAGE: documind-legacy-auth:qualification
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Build the Render Docker context at the exact hotfix commit
+        run: |
+          mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/evidence"
+          git archive "$HOTFIX_SHA" apps/api | tar -x -C "$RUNNER_TEMP/source"
+          docker buildx build --load --platform linux/amd64 --tag "$IMAGE" "$RUNNER_TEMP/source/apps/api"
+          docker image inspect "$IMAGE" --format '{{.Id}}' | jq -R --arg sha "$HOTFIX_SHA" '{source_sha:$sha,image_id:.}' > "$RUNNER_TEMP/evidence/image.json"
+          docker image save "$IMAGE" -o "$RUNNER_TEMP/image.tar"
+      - name: Scan the exact image without publishing it
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          chmod 777 "$RUNNER_TEMP/trivy"
+          trivy() {
+            docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              -v "$RUNNER_TEMP/image.tar:/image.tar:ro" ghcr.io/aquasecurity/trivy:0.74.0 "$@"
+          }
+          trivy image --input /image.tar --scanners vuln,secret,misconfig \
+            --image-config-scanners secret,misconfig --format json > "$RUNNER_TEMP/raw.json"
+          trivy --version > "$RUNNER_TEMP/evidence/trivy-version.txt"
+          jq '{
+            vulnerabilities: [.Results[] | .Vulnerabilities[]? | {id:.VulnerabilityID,package:.PkgName,version:.InstalledVersion,severity:.Severity,fixed:.FixedVersion}],
+            secrets: ([.Results[] | .Secrets[]?] | length),
+            configuration: [.Results[] | .Misconfigurations[]? | {id:.ID,severity:.Severity}]
+          }' "$RUNNER_TEMP/raw.json" > "$RUNNER_TEMP/evidence/scan.json"
+          trivy image --input /image.tar --format cyclonedx --scanners vuln > "$RUNNER_TEMP/evidence/sbom.cdx.json"
+          jq -e '.secrets == 0 and ([.vulnerabilities[], .configuration[]] | all(.severity != "HIGH" and .severity != "CRITICAL"))' "$RUNNER_TEMP/evidence/scan.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: auth-hotfix-image-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 5

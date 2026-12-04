@@ -1,34 +1,30 @@
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+FROM python:3.13-slim-trixie@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d AS dependencies
 
-WORKDIR /app
-
-# Patch the base and remove the unused mount CLI. The orchestrator mounts volumes.
-RUN apt-get update && apt-get upgrade -y --no-install-recommends \
-    && apt-get purge -y mount \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 app \
-    && useradd --uid 10001 --gid 10001 --create-home app
-
-FROM base AS builder
+WORKDIR /build
 COPY requirements.txt .
-
 RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
-    && python -m pip install --no-cache-dir --prefix /install -r requirements.txt
+    && python -m pip install --no-cache-dir --prefix /install -r requirements.txt \
+    && PYTHONPATH=/install/lib/python3.13/site-packages python -m pip check
 
-RUN PYTHONPATH=/install/lib/python3.12/site-packages python -m pip check
+FROM dependencies AS qualification-dependencies
+RUN python -m pip install --no-cache-dir --target /qualification pytest==9.0.2
 
-FROM base AS runtime
-# Remove the unused vulnerable infocmp executable while retaining ncurses libraries.
-RUN python -m pip uninstall --yes pip && rm -f /usr/bin/infocmp
-COPY --from=builder /install/ /usr/local/
+FROM scratch AS qualification-tools
+COPY --from=qualification-dependencies /qualification/ /
+
+# Match the builder's Debian distribution and Python ABI. Keep package
+# metadata from the supported runtime for vulnerability scanning.
+FROM gcr.io/distroless/python3-debian13:nonroot@sha256:1929816372bb66828cc6f57c9bb2458d6fb07b5ec0dd50de33429a999cbb007d AS runtime
+WORKDIR /app
+COPY --from=dependencies /install/lib/python3.13/site-packages/ /opt/python/
 COPY app ./app
 
-ENV PYTHONPATH=/app
-# MALLOC_ARENA_MAX limits glibc's memory pool fragmentation â€” good practice on all tiers.
-ENV MALLOC_ARENA_MAX=2
-# TORCHDYNAMO_DISABLE is no longer needed â€” PyTorch has been removed from this stack.
+ENV PYTHONPATH=/app:/opt/python \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2
 
-USER 10001:10001
+USER 65532:65532
 EXPOSE 8000
-
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+ENTRYPOINT ["/usr/bin/python3"]
+CMD ["-c", "import os; import uvicorn; uvicorn.run('app.main:app', host='0.0.0.0', port=int(os.environ.get('PORT', '8000')))"]

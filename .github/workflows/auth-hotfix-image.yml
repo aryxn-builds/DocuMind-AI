@@ -29,15 +29,20 @@ jobs:
       - name: Check runtime, authorization and parser regressions
         id: regressions
         run: |
-          docker run --rm --network none "$IMAGE" id -u | grep -x 10001
-          docker run --rm --network none "$IMAGE" sh -ec '
-            if dpkg-query -W -f "\${db:Status-Status}" libxml2 2>/dev/null | grep -Fx installed; then exit 1; fi
-            if command -v infocmp || command -v mount; then exit 1; fi
-            if test -x /usr/lib/systemd/systemd-homed || command -v systemd-homed; then exit 1; fi
-            if perl -MArchive::Tar -e "1" 2>/dev/null; then exit 1; fi
-            echo "libxml2, infocmp, mount, systemd-homed and Archive::Tar are absent"
-          ' | tee "$RUNNER_TEMP/evidence/runtime.txt"
-          docker run --rm -i --network none "$IMAGE" python - <<'PY'
+          docker run --rm -i --network none "$IMAGE" - <<'PY' | tee "$RUNNER_TEMP/evidence/runtime.txt"
+          import os
+          import shutil
+          import ssl
+          from pathlib import Path
+
+          assert os.getuid() == 65532
+          for executable in ("sh", "apt", "dpkg", "mount", "nsenter", "infocmp", "systemd-homed", "perl"):
+              assert shutil.which(executable) is None, executable
+          assert not Path("/usr/lib/systemd/systemd-homed").exists()
+          assert ssl.create_default_context().get_ca_certs()
+          print("non-root runtime, working TLS trust store, and unused OS executables absent")
+          PY
+          docker run --rm -i --network none "$IMAGE" - <<'PY'
           from io import BytesIO
           from docx import Document
           from PIL import Image
@@ -60,18 +65,21 @@ jobs:
           document.save(output)
           assert Document(BytesIO(output.getvalue())).paragraphs[0].text == "Synthetic DOCX"
           PY
-          docker build -t documind-auth:test - <<EOF
-          FROM $IMAGE
-          USER 0
-          RUN python -m ensurepip && python -m pip install --no-cache-dir pytest==9.0.2
-          USER 10001:10001
-          EOF
+          docker buildx build --platform linux/amd64 --target qualification-tools \
+            --output "type=local,dest=$RUNNER_TEMP/qualification-tools" "$RUNNER_TEMP/source/apps/api"
           docker run --rm --network none -e DEBUG=false \
+            -e PYTHONPATH=/app:/opt/python:/tmp/qualification-tools \
+            --mount "type=bind,source=$RUNNER_TEMP/qualification-tools,target=/tmp/qualification-tools,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests/api,target=/tmp/documind-api-tests,readonly" \
-            documind-auth:test python -m pytest -q -p no:cacheprovider \
+            "$IMAGE" -m pytest -q -p no:cacheprovider \
               /tmp/documind-api-tests/test_conversation_hotfix.py \
               /tmp/documind-api-tests/test_legacy_ingestion_pause.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
+          api_container=$(docker run --rm -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")
+          trap 'docker rm -f "$api_container" >/dev/null 2>&1 || true' EXIT
+          api_port=$(docker port "$api_container" 18000/tcp | cut -d: -f2)
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused \
+            "http://127.0.0.1:$api_port/health" | tee "$RUNNER_TEMP/evidence/health.txt"
       - name: Scan the exact image without publishing it
         if: always() && !cancelled() && steps.regressions.outcome != 'skipped'
         run: |
@@ -97,3 +105,10 @@ jobs:
           name: auth-hotfix-image-evidence
           path: ${{ runner.temp }}/evidence
           retention-days: 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: qualified-backend-image
+          path: ${{ runner.temp }}/image.tar
+          compression-level: 0
+          retention-days: 3

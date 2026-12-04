@@ -17,7 +17,7 @@ from app.schemas.chat import (
     SearchResponse,
 )
 from app.services.rag_service import rag_service
-from app.services.retrieval_service import retrieval_service
+from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +97,11 @@ def semantic_search(
 ):
     try:
         return retrieval_service.search(user_id, request)
-    except Exception as e:
-        logger.error(f"Search failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    except EvidenceUnavailable:
+        raise HTTPException(status_code=503, detail="Document evidence is temporarily unavailable.") from None
+    except Exception as exc:
+        logger.error("search.failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Search is temporarily unavailable.") from None
 
 @router.post("/conversations/{conversation_id}/messages")
 async def send_message_stream(
@@ -143,7 +145,7 @@ async def send_message_stream(
             # Client disconnected cleanly — nothing to yield, just log and exit.
             logger.info(f"[PERF_CHAT] client_disconnected_ms={int((time.perf_counter() - t_start) * 1000)}")
         except Exception as e:
-            logger.error(f"Error streaming response: {e}")
+            logger.error("rag.stream_failed error_type=%s", type(e).__name__)
             error_data = json.dumps({"error": "Generation failed. Please try again."})
             yield f"data: {error_data}\n\n"
 

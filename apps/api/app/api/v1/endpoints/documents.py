@@ -67,6 +67,7 @@ def get_document_debug_status(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
+    document_service.require_available_document_path(doc, user_id, document_id)
     job = job_repository.get_job_by_document(document_id, user_id)
 
     return {
@@ -75,7 +76,6 @@ def get_document_debug_status(
         "document_created_at": doc.get("created_at"),
         "document_title": doc.get("title"),
         "document_file_type": doc.get("file_type"),
-        "document_file_path": doc.get("file_path"),
         "job_id": job.get("id") if job else None,
         "job_status": job.get("status") if job else None,
         "job_created_at": job.get("created_at") if job else None,

@@ -4,6 +4,7 @@ from supabase import Client, create_client
 
 from app.ai.models import Chunk
 from app.core.config import settings
+from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 
 logger = logging.getLogger(__name__)
 
@@ -57,26 +58,30 @@ def delete_by_document(document_id: str, user_id: str):
         raise
 
 def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
-    """
-    Fetch raw chunk metadata by IDs, asserting ownership via user_id.
-    """
+    """Load current chunk evidence and its authoritative parent in one request."""
     if not chunk_ids:
         return []
-    
-    try:
-        res = _client().table(TABLE).select("*").in_("id", chunk_ids).eq("user_id", user_id).execute()
-        return res.data
-    except Exception as e:
-        logger.error(f"Failed to fetch chunks: {e}")
-        return []
-
-def get_document_summary(document_id: str, user_id: str) -> dict | None:
-    """
-    Fetches the hierarchical document summary chunk if it exists.
-    """
-    try:
-        res = _client().table(TABLE).select("*").eq("document_id", document_id).eq("user_id", user_id).eq("chunk_type", "document_summary").limit(1).execute()
-        return res.data[0] if res.data else None
-    except Exception as e:
-        logger.error(f"Failed to fetch document summary: {e}")
-        return None
+    response = (
+        _client()
+        .table(TABLE)
+        .select(
+            "id,document_id,user_id,qdrant_point_id,chunk_type,page_number,content_preview,"
+            "document:documents!inner(id,user_id,status,file_path)"
+        )
+        .in_("id", chunk_ids)
+        .eq("user_id", user_id)
+        .eq("document.user_id", user_id)
+        .neq("document.status", "deleting")
+        .execute()
+    )
+    verified = []
+    for row in response.data:
+        parent = row.get("document")
+        if row.get("user_id") != user_id or not isinstance(parent, dict) or parent.get("status") == "deleting":
+            continue
+        try:
+            require_owned_document_path(parent, user_id=user_id, document_id=row.get("document_id"))
+        except InvalidStoragePath:
+            continue
+        verified.append(row)
+    return verified

@@ -120,6 +120,7 @@ jobs:
               /tmp/documind-api-tests/test_conversation_hotfix.py \
               /tmp/documind-api-tests/test_legacy_ingestion_pause.py \
               /tmp/documind-api-tests/test_qdrant_recovery_guard.py \
+              /tmp/documind-api-tests/test_emergency_data_integrity.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
           api_container=$(docker run -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")
           trap 'docker logs "$api_container"; docker rm -f "$api_container" >/dev/null' EXIT

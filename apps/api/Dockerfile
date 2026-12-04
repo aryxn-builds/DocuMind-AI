@@ -44,6 +44,20 @@ RUN python -c "from hashlib import sha256; from pathlib import Path; from urllib
     && make install DESTDIR=/expat-install \
     && cp -a /expat-install/usr/lib/x86_64-linux-gnu/libexpat.so.1* /native/usr/lib/x86_64-linux-gnu/
 
+# Build the supported upstream CPython patch release. Link its extensions
+# against the same libraries whose actual versions are checked in CI.
+FROM native-libraries AS python-runtime
+RUN apt-get install -y --no-install-recommends \
+    libbz2-dev libexpat1-dev libffi-dev liblzma-dev libncurses-dev \
+    libreadline-dev libsqlite3-dev libssl-dev zlib1g-dev
+RUN python -c "from hashlib import sha256; from pathlib import Path; from urllib.request import urlopen; payload = urlopen('https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz', timeout=60).read(); assert sha256(payload).hexdigest() == 'abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68'; Path('cpython.tar.xz').write_bytes(payload)" \
+    && tar -xJf cpython.tar.xz \
+    && cd Python-3.13.18 \
+    && ./configure --prefix=/opt/cpython --enable-shared --with-system-expat \
+        --without-ensurepip --disable-test-modules \
+    && make -j2 \
+    && make altinstall
+
 # Match the builder's Debian distribution and Python ABI. Keep package
 # metadata from the supported runtime for vulnerability scanning.
 FROM gcr.io/distroless/python3-debian13:nonroot@sha256:1929816372bb66828cc6f57c9bb2458d6fb07b5ec0dd50de33429a999cbb007d AS runtime
@@ -53,19 +67,23 @@ COPY --from=runtime-security /runtime-patch/ /
 # Remove the optional native UUID library and the two superseded Debian
 # libraries. The workflow records the actual versions of the replacements.
 USER 0:0
-RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nsystem_libs = Path('/usr/lib/x86_64-linux-gnu')\npackage_status = Path('/var/lib/dpkg/status.d')\nfor package, soname in [('libuuid1', 'libuuid.so.1'), ('libsqlite3-0', 'libsqlite3.so.0'), ('libexpat1', 'libexpat.so.1')]:\n    libraries = tuple(system_libs.glob(soname + '*'))\n    assert libraries, package\n    for library in libraries:\n        library.unlink()\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)"]
+RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nsystem_libs = Path('/usr/lib/x86_64-linux-gnu')\npackage_status = Path('/var/lib/dpkg/status.d')\nfor package, soname in [('libuuid1', 'libuuid.so.1'), ('libsqlite3-0', 'libsqlite3.so.0'), ('libexpat1', 'libexpat.so.1')]:\n    libraries = tuple(system_libs.glob(soname + '*'))\n    assert libraries, package\n    for library in libraries:\n        library.unlink()\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)\nimport shutil\nshutil.rmtree('/usr/lib/python3.13')\nfor binary in ('/usr/bin/python3', '/usr/bin/python3.13'):\n    Path(binary).unlink()\nfor library in system_libs.glob('libpython3.13.so*'):\n    library.unlink()\nfor package in ('libpython3.13-minimal', 'libpython3.13-stdlib', 'python3.13-minimal', 'python3.13-venv'):\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)"]
 COPY --from=native-libraries /native/ /
+COPY --from=python-runtime /opt/cpython/bin/python3.13 /opt/cpython/bin/python3.13
+COPY --from=python-runtime /opt/cpython/lib/libpython3.13.so.1.0 /opt/cpython/lib/libpython3.13.so.1.0
+COPY --from=python-runtime /opt/cpython/lib/python3.13/ /opt/cpython/lib/python3.13/
 COPY --from=dependencies /install/lib/python3.13/site-packages/ /opt/python/
 COPY app ./app
 
 ENV PYTHONPATH=/app:/opt/python \
+    LD_LIBRARY_PATH=/opt/cpython/lib \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     MALLOC_ARENA_MAX=2
 
 USER 65532:65532
 EXPOSE 8000
-ENTRYPOINT ["/usr/bin/python3"]
+ENTRYPOINT ["/opt/cpython/bin/python3.13"]
 CMD ["-c", "import os; import uvicorn; uvicorn.run('app.main:app', host='0.0.0.0', port=int(os.environ.get('PORT', '8000')))"]
 
 # CI alone adds test tools. The default image remains the production runtime.

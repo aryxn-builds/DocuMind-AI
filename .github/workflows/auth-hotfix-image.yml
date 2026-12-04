@@ -39,6 +39,7 @@ jobs:
           import shutil
           import sqlite3
           import ssl
+          import sys
           import uuid
           from pathlib import Path
 
@@ -52,13 +53,18 @@ jobs:
           libraries = Path("/usr/lib/x86_64-linux-gnu")
           assert not tuple(libraries.glob("libuuid.so.1*"))
           assert uuid.uuid4().version == 4 and uuid.uuid5(uuid.NAMESPACE_URL, "fixture").version == 5
+          assert sys.version_info[:3] == (3, 13, 18), sys.version
           assert sqlite3.sqlite_version == "3.54.1"
           with sqlite3.connect(":memory:") as connection:
               assert connection.execute("select sqlite_version()").fetchone() == ("3.54.1",)
           assert pyexpat.version_info == (2, 11, 0)
           pyexpat.ParserCreate().Parse("<fixture/>", True)
 
-          components = []
+          components = [{
+              "name": "cpython",
+              "version": ".".join(map(str, sys.version_info[:3])),
+              "binary_sha256": hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest(),
+          }]
           for name, version, library in [
               ("sqlite", sqlite3.sqlite_version, "libsqlite3.so.0"),
               ("expat", ".".join(map(str, pyexpat.version_info)), "libexpat.so.1"),
@@ -73,6 +79,7 @@ jobs:
               "openssl": ssl.OPENSSL_VERSION,
               "components": components,
               "open_upstream_high": ["CVE-2026-137992"],
+              "other_open_upstream": ["CVE-2026-139881", "CVE-2026-141595", "CVE-2026-141596"],
           }))
           PY
           docker run --rm -i --network none "$IMAGE" - <<'PY'

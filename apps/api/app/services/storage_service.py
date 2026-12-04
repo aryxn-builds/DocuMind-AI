@@ -6,7 +6,7 @@ The service-role key is NEVER exposed to the frontend or returned in any
 API response.
 
 Responsibilities:
-- Generate signed upload URLs (PUT-only, 10-minute TTL)
+- Generate signed upload URLs (PUT-only, two-hour TTL)
 - Check whether a Storage object exists at an expected path
 - Delete Storage objects (used for rollback and user-initiated delete)
 
@@ -27,8 +27,8 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Signed upload URL TTL in seconds (10 minutes).
-SIGNED_URL_TTL_SECONDS: int = 600
+# Supabase Storage fixes the signed upload lifetime at two hours.
+SIGNED_URL_TTL_SECONDS: int = 7200
 
 STORAGE_BUCKET: str = "documents"
 

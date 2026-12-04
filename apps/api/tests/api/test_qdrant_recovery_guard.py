@@ -54,3 +54,18 @@ def test_paused_initialization_refuses_to_create_collection(service):
         service._ensure_collection()
 
     service.client.create_collection.assert_not_called()
+
+def test_strict_collection_must_have_ingestion_indexes(service, monkeypatch):
+    from types import SimpleNamespace
+    from app.ai.qdrant_service import VectorSchemaMismatch
+
+    monkeypatch.setattr(service, "_initialize", lambda: None)
+    info = SimpleNamespace(
+        config=SimpleNamespace(strict_mode_config=SimpleNamespace(enabled=True)),
+        payload_schema={"user_id": None, "document_id": None, "page_number": None},
+    )
+    service.client.get_collection.return_value = info
+    with pytest.raises(VectorSchemaMismatch, match="required Qdrant ingestion payload index"):
+        service.verify_ingestion()
+    info.payload_schema["ingestion_generation"] = None
+    service.verify_ingestion()

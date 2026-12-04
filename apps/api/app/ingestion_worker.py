@@ -151,7 +151,7 @@ def run_worker(stop: threading.Event) -> None:
         raise RuntimeError("The dedicated worker requires ingestion mode and quota enforcement.")
     if not settings.gemini_api_key or not settings.provider_free_budgets.get("gemini/gemini-embedding-2"):
         raise RuntimeError("The dedicated worker requires a configured embedding provider budget.")
-    vectors._initialize()
+    vectors.verify_ingestion()
     next_advertisement = 0.0
 
     try:

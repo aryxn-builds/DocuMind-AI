@@ -98,6 +98,15 @@ class QdrantService:
                 or vectors.distance != qmodels.Distance.COSINE):
             raise VectorSchemaMismatch("Incompatible Qdrant collection schema.")
 
+    def verify_ingestion(self) -> None:
+        self._initialize()
+        info = self.client.get_collection(self.COLLECTION_NAME)
+        strict = info.config.strict_mode_config
+        if strict and strict.enabled:
+            required = {"user_id", "document_id", "page_number", "ingestion_generation"}
+            if not required.issubset(info.payload_schema or {}):
+                raise VectorSchemaMismatch("Missing a required Qdrant ingestion payload index.")
+
     def upsert(
         self,
         chunks_with_vectors: list[tuple[Chunk, list[float]]],

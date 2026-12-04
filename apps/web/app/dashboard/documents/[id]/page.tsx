@@ -27,6 +27,7 @@ export default async function DocumentWorkspacePage({
 
   return (
     <DocumentWorkspaceClient
+      key={id}
       documentId={id}
       accessToken={accessToken}
       initialConversationId={conversationId ?? null}

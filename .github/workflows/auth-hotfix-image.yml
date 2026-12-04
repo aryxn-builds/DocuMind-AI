@@ -13,8 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      HOTFIX_SHA: 49680eab8665d55cb3c1e92166704a0bb12d5181
-      IMAGE: documind-legacy-auth:qualification
+      IMAGE: documind-auth:qualification
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,11 +22,53 @@ jobs:
       - name: Build the Render Docker context at the exact hotfix commit
         run: |
           mkdir -p "$RUNNER_TEMP/source" "$RUNNER_TEMP/evidence"
-          git archive "$HOTFIX_SHA" apps/api | tar -x -C "$RUNNER_TEMP/source"
+          git archive "$GITHUB_SHA" apps/api | tar -x -C "$RUNNER_TEMP/source"
           docker buildx build --load --platform linux/amd64 --tag "$IMAGE" "$RUNNER_TEMP/source/apps/api"
-          docker image inspect "$IMAGE" --format '{{.Id}}' | jq -R --arg sha "$HOTFIX_SHA" '{source_sha:$sha,image_id:.}' > "$RUNNER_TEMP/evidence/image.json"
+          docker image inspect "$IMAGE" --format '{{.Id}}' | jq -R --arg sha "$GITHUB_SHA" '{source_sha:$sha,image_id:.}' > "$RUNNER_TEMP/evidence/image.json"
           docker image save "$IMAGE" -o "$RUNNER_TEMP/image.tar"
+      - name: Check runtime, authorization and parser regressions
+        id: regressions
+        run: |
+          docker run --rm --network none "$IMAGE" id -u | grep -x 10001
+          docker run --rm --network none "$IMAGE" sh -ec '
+            if dpkg-query -W -f "\${db:Status-Status}" libxml2 2>/dev/null | grep -Fx installed; then exit 1; fi
+            if command -v infocmp || command -v mount; then exit 1; fi
+          '
+          docker run --rm -i --network none "$IMAGE" python - <<'PY'
+          from io import BytesIO
+          from docx import Document
+          from PIL import Image
+          import pymupdf
+
+          with pymupdf.open() as pdf:
+              page = pdf.new_page()
+              page.insert_text((40, 40), "Synthetic page")
+              image = BytesIO()
+              Image.new("RGB", (20, 20)).save(image, format="PNG")
+              page.insert_image(pymupdf.Rect(40, 60, 60, 80), stream=image.getvalue())
+              data = pdf.tobytes()
+          with pymupdf.open(stream=data, filetype="pdf") as pdf:
+              assert "Synthetic page" in pdf[0].get_text()
+              assert pdf[0].get_pixmap().width > 0
+              assert pdf.extract_image(pdf[0].get_images()[0][0])["image"]
+          output = BytesIO()
+          document = Document()
+          document.add_paragraph("Synthetic DOCX")
+          document.save(output)
+          assert Document(BytesIO(output.getvalue())).paragraphs[0].text == "Synthetic DOCX"
+          PY
+          docker build -t documind-auth:test - <<EOF
+          FROM $IMAGE
+          USER 0
+          RUN python -m ensurepip && python -m pip install --no-cache-dir pytest==9.0.2
+          USER 10001:10001
+          EOF
+          docker run --rm --network none -e DEBUG=false \
+            --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests/api/test_conversation_hotfix.py,target=/tmp/test_conversation_hotfix.py,readonly" \
+            documind-auth:test python -m pytest -q -p no:cacheprovider /tmp/test_conversation_hotfix.py \
+            | tee "$RUNNER_TEMP/evidence/authorization.txt"
       - name: Scan the exact image without publishing it
+        if: always() && !cancelled() && steps.regressions.outcome != 'skipped'
         run: |
           mkdir -p "$RUNNER_TEMP/trivy"
           chmod 777 "$RUNNER_TEMP/trivy"

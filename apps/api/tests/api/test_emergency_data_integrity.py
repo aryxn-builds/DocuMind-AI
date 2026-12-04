@@ -58,7 +58,7 @@ def test_owned_canonical_document_can_be_opened(monkeypatch):
     path = f"{owner}/{document}/fixture.pdf"
     monkeypatch.setattr(
         document_service.document_repository, "get_document_by_id",
-        Mock(return_value={"id": str(document), "user_id": owner, "file_path": path}),
+        Mock(return_value={"id": str(document), "user_id": owner, "file_path": path, "status": "ready"}),
     )
     client = MagicMock()
     bucket = client.storage.from_.return_value

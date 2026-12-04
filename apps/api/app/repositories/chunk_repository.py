@@ -13,6 +13,24 @@ TABLE = "document_chunks"
 def _client() -> Client:
     return create_client(settings.supabase_url, settings.supabase_service_role_key)
 
+def chunk_records(chunks: list[Chunk]) -> list[dict]:
+    return [
+        {
+            "id": chunk.chunk_id,
+            "chunk_index": chunk.chunk_index,
+            "content_preview": chunk.content_preview,
+            "chunk_type": chunk.chunk_type,
+            "page_number": chunk.page_number,
+            "position_metadata": {
+                "section_path": chunk.section_path,
+                "bbox": chunk.bbox.__dict__ if chunk.bbox else None,
+                "table_data": chunk.table_data,
+            },
+        }
+        for chunk in chunks
+    ]
+
+
 def insert_chunks(chunks: list[Chunk]):
     if not chunks:
         return
@@ -65,19 +83,21 @@ def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
         _client()
         .table(TABLE)
         .select(
-            "id,document_id,user_id,qdrant_point_id,chunk_type,page_number,content_preview,"
-            "document:documents!inner(id,user_id,status,file_path)"
+            "id,document_id,user_id,qdrant_point_id,chunk_type,page_number,content_preview,ingestion_generation,"
+            "document:documents!inner(id,user_id,status,file_path,ingestion_generation)"
         )
         .in_("id", chunk_ids)
         .eq("user_id", user_id)
         .eq("document.user_id", user_id)
-        .neq("document.status", "deleting")
+        .eq("document.status", "ready")
         .execute()
     )
     verified = []
     for row in response.data:
         parent = row.get("document")
-        if row.get("user_id") != user_id or not isinstance(parent, dict) or parent.get("status") == "deleting":
+        if row.get("user_id") != user_id or not isinstance(parent, dict) or parent.get("status") != "ready":
+            continue
+        if row.get("ingestion_generation") != parent.get("ingestion_generation"):
             continue
         try:
             require_owned_document_path(parent, user_id=user_id, document_id=row.get("document_id"))

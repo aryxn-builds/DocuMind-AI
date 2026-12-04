@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 
-from supabase import Client, create_client
+from supabase import Client
+from fastapi import HTTPException
 
+from app.core.backend_io import backend_client
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -22,7 +25,7 @@ TABLE = "documents"
 
 def _client() -> Client:
     """Returns a Supabase client using the service-role key for DB access."""
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
 
 def insert_document(
@@ -51,6 +54,14 @@ def insert_document(
         "status": status,
     }
 
+    if settings.quota_enabled and status == "pending":
+        accepted = _client().rpc("create_budgeted_upload", {
+            "p_document": record, "p_user_limit": settings.stored_documents_per_user,
+            "p_bytes_limit": settings.declared_storage_global_bytes,
+        }).execute().data
+        if accepted is not True:
+            raise HTTPException(429, "Document or reserved storage limit reached.")
+        return record
     response = _client().table(TABLE).insert(record).execute()
 
     if not getattr(response, "data", None):
@@ -119,31 +130,63 @@ def update_document_metadata(
     return getattr(response, "data", [None])[0] if getattr(response, "data", []) else None
 
 
+def ready_vector_generations(user_id: str, document_id: uuid.UUID | None) -> list[dict]:
+    """Published vector scopes for already-authorized documents."""
+    client = _client()
+    rows = []
+    offset = 0
+    while True:
+        query = (client.table(TABLE).select("id,ingestion_generation")
+                 .eq("user_id", user_id).eq("status", "ready").order("id"))
+        if document_id is not None:
+            return query.eq("id", str(document_id)).limit(1).execute().data
+        batch = query.range(offset, offset + 199).execute().data
+        rows.extend(batch)
+        if len(batch) < 200:
+            return rows
+        offset += len(batch)
+
+
 def list_documents(
     user_id: str,
     status_filter: str | None = None,
     limit: int = 20,
     cursor: str | None = None,
 ) -> list[dict]:
-    """
-    Lists documents for a user, ordered by created_at DESC.
-    Supports cursor-based pagination via document UUID.
-    """
+    """List a user's documents in descending timestamp and ID order."""
+    timestamp = None
+    cursor_id = None
+    if cursor is not None:
+        raw_timestamp, separator, raw_id = cursor.partition("|")
+        try:
+            parsed = datetime.fromisoformat(raw_timestamp)
+            if parsed.utcoffset() is None:
+                raise ValueError("The cursor timestamp requires a timezone")
+            timestamp = parsed.isoformat()
+            if separator:
+                cursor_id = uuid.UUID(raw_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid document cursor.") from exc
+
     query = (
         _client()
         .table(TABLE)
         .select("*")
         .eq("user_id", user_id)
         .order("created_at", desc=True)
+        .order("id", desc=True)
         .limit(limit + 1)  # Fetch one extra to detect next page.
     )
 
     if status_filter:
         query = query.eq("status", status_filter)
 
-    if cursor:
-        # Cursor is the `created_at` timestamp of the last item in the previous page.
-        query = query.lt("created_at", cursor)
+    if cursor_id is not None:
+        query = query.or_(
+            f"created_at.lt.{timestamp},and(created_at.eq.{timestamp},id.lt.{cursor_id})"
+        )
+    elif timestamp is not None:
+        query = query.lt("created_at", timestamp)
 
     response = query.execute()
     return getattr(response, "data", []) or []

@@ -27,7 +27,7 @@ def create_message(
     content: str,
     tokens_used: int | None = None,
     provider: str | None = None,
-    model: str | None = None
+    model: str | None = None,
 ) -> dict:
     """Creates a new message in a conversation. Enforces user_id ownership."""
     message_id = str(uuid.uuid4())
@@ -66,3 +66,23 @@ def list_messages_for_conversation(conversation_id: uuid.UUID, user_id: str) -> 
         .execute()
     )
     return getattr(response, "data", []) or []
+
+
+def persist_verified_answer(
+    *, user_id: str, conversation_id: uuid.UUID, content: str,
+    provider: str, model: str, citations: list[dict],
+) -> None:
+    _client().rpc("persist_verified_answer", {
+        "p_user": user_id,
+        "p_conversation": str(conversation_id),
+        "p_content": content,
+        "p_metadata": {
+            "provider": provider,
+            "model": model,
+            "verified_source_ids": [citation["chunk_id"] for citation in citations],
+        },
+        "p_citations": [
+            {key: value for key, value in citation.items() if key != "filename"}
+            for citation in citations
+        ],
+    }).execute()

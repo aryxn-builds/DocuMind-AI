@@ -244,3 +244,23 @@ def download_document(file_path: str, *, user_id: str, document_id: str | UUID) 
             extra={"error_type": type(exc).__name__},
         )
         raise RuntimeError("Failed to download document.") from None
+
+
+def get_uploaded_object(file_path: str, *, user_id: str, document_id: str | UUID) -> dict | None:
+    """Return exact object metadata. Storage errors propagate to the caller."""
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
+    folder_prefix, filename = file_path.rsplit("/", 1)
+    result = _get_admin_client().storage.from_(STORAGE_BUCKET).list(
+        folder_prefix, {"search": filename},
+    )
+    return next((obj for obj in (result or []) if obj.get("name") == filename), None)
+
+
+def object_version(obj: dict) -> str | None:
+    """Use Storage's object timestamp and opaque ETag, including multipart tags."""
+    metadata = obj.get("metadata") or {}
+    tag = metadata.get("eTag") or metadata.get("etag")
+    updated = obj.get("updated_at")
+    if tag or updated:
+        return f"{obj.get('id', '')}|{updated or ''}|{tag or ''}"
+    return None

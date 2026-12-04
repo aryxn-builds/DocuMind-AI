@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Sparkles, Send, Bot, AlertCircle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
 
@@ -23,6 +24,7 @@ interface ChatPanelProps {
   onMessageSent: () => void
   onCitationSelected: (citation: Citation) => void
   pageCount: number | null
+  documentReady: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +108,7 @@ export function ChatPanel({
   onMessageSent,
   onCitationSelected,
   pageCount,
+  documentReady,
 }: ChatPanelProps) {
   const [thread, setThread] = useState<{ id: string; messages: Message[] }>()
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
@@ -259,7 +262,7 @@ export function ChatPanel({
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      if (!input.trim() || isStreamingRef.current) return
+      if (!documentReady || !input.trim() || isStreamingRef.current) return
 
       let currentConvoId = activeConversationId
 
@@ -446,7 +449,7 @@ export function ChatPanel({
         setIsStreaming(false)
       }
     },
-    [
+    [documentReady,
       API_URL,
       answerDepth,
       activeConversationId,
@@ -529,7 +532,27 @@ export function ChatPanel({
                     </div>
                   ) : (
                     <div className="prose prose-invert prose-xs max-w-none break-words text-[#E5E5E5] [&_h1]:text-sm [&_h1]:font-semibold [&_h1]:text-white [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:text-white [&_h3]:text-xs [&_h3]:font-medium [&_h3]:text-[#A3A3A3] [&_p]:leading-relaxed [&_code]:font-mono [&_code]:text-[11px] [&_pre]:bg-[#111111] [&_pre]:border [&_pre]:border-[#262626] [&_pre]:rounded-md [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
-                      <ReactMarkdown>{msg.content.replace(/\[Source:\s*(\d+)\]/gi, '[$1]')}</ReactMarkdown>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        skipHtml
+                        disallowedElements={['img']}
+                        components={{
+                          table: ({ children }) => (
+                            <div className="max-w-full overflow-x-auto">
+                              <table>{children}</table>
+                            </div>
+                          ),
+                        }}
+                      >
+                        {msg.content}
+                      </ReactMarkdown>
+                      <button
+                        type="button"
+                        className="mt-2 text-xs text-zinc-400 underline hover:text-white"
+                        onClick={() => { void navigator.clipboard.writeText(msg.content).catch(() => {}) }}
+                      >
+                        Copy answer
+                      </button>
                     </div>
                   )}
 
@@ -589,14 +612,14 @@ export function ChatPanel({
                 handleSubmit(e)
               }
             }}
-            disabled={isStreaming}
-            placeholder={isStreaming ? 'Generating response...' : 'Ask a question about this document...'}
+            disabled={!documentReady || isStreaming}
+            placeholder={!documentReady ? 'Chat is available once the document is ready.' : isStreaming ? 'Verifying response...' : 'Ask a question about this document...'}
             className="flex-1 min-h-[38px] max-h-[140px] resize-none bg-transparent px-2 py-1 text-xs text-[#FFFFFF] placeholder:text-[#737373] focus:outline-none disabled:opacity-50"
             rows={1}
           />
           <button
             type="submit"
-            disabled={isStreaming || !input.trim()}
+            disabled={!documentReady || isStreaming || !input.trim()}
             className="shrink-0 flex items-center justify-center w-7 h-7 rounded-md bg-[#FFFFFF] text-[#000000] hover:bg-[#E5E5E5] transition-colors disabled:opacity-30 disabled:hover:bg-[#FFFFFF]"
             title="Send question"
           >

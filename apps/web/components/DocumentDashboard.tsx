@@ -12,15 +12,49 @@ type Document = {
   file_type: string
   file_size_bytes: number
   status: string
+  processing_stage?: string | null
+  processing_error?: string | null
   created_at: string
+}
+
+const activeStatuses = new Set(['queued', 'processing', 'retrying'])
+const stageLabels: Record<string, string> = {
+  downloading: 'Downloading file',
+  parsing: 'Extracting content',
+  enriching: 'Analyzing images',
+  chunking: 'Preparing text',
+  summarizing: 'Summarizing',
+  embedding: 'Generating embeddings',
+  indexing: 'Indexing',
+  persisting: 'Saving index',
+}
+const errorLabels: Record<string, string> = {
+  invalid_file: 'This file could not be processed. Check the format and upload a valid copy.',
+  missing_file: 'The uploaded file is missing. Upload it again.',
+  invalid_config: 'The processing service needs attention.',
+  dependency_unavailable: 'A processing service was temporarily unavailable.',
+  provider_rate_limit: 'The processing service reached its request limit.',
+  timed_out: 'Processing exceeded its time limit.',
+  worker_interrupted: 'Processing was interrupted.',
+}
+
+function processingLabel(doc: Document) {
+  if (doc.status === 'processing' && doc.processing_stage) {
+    return stageLabels[doc.processing_stage] ?? 'Processing'
+  }
+  if (doc.status === 'pending') return 'Awaiting upload'
+  if (doc.status === 'queued') return 'Queued for a worker'
+  if (doc.status === 'retrying') return 'Retry scheduled'
+  return doc.status
 }
 
 export function DocumentDashboard() {
   const [documents, setDocuments] = useState<Document[]>([])
+  const [ingestionAccepting, setIngestionAccepting] = useState<boolean | null>(null)
   const [isUploading, setIsUploading] = useState(false)
-  const [uploadsEnabled, setUploadsEnabled] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [actingOn, setActingOn] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
@@ -29,7 +63,7 @@ export function DocumentDashboard() {
   const fetchDocuments = useCallback(async (isPolling = false, signal?: AbortSignal) => {
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return
+      if (!session) return false
 
       const res = await fetch(`${API_URL}/api/v1/documents/`, {
         headers: {
@@ -40,17 +74,15 @@ export function DocumentDashboard() {
       if (!res.ok) throw new Error('Failed to fetch documents')
       const data = await res.json()
       setDocuments(data.documents)
-      setUploadsEnabled(data.uploads_enabled === true)
-      setError(null)
+      setIngestionAccepting(data.ingestion_accepting === true)
+      if (!isPolling) setError(null)
+      return true
     } catch (err: unknown) {
       const e = err as { name?: string }
-      if (e?.name === 'AbortError') return
-      
-      if (!isPolling) {
-        setError(err instanceof Error ? err.message : String(err))
-      } else {
-        console.error('Background poll failed:', err)
+      if (e?.name !== 'AbortError' && !isPolling) {
+        setError(err instanceof Error ? err.message : 'Could not load documents.')
       }
+      return false
     } finally {
       setIsLoading(false)
     }
@@ -63,18 +95,55 @@ export function DocumentDashboard() {
     return () => abortController.abort()
   }, [fetchDocuments])
 
-  // Auto-poll while any document is still processing
+  const hasActiveJob = documents.some(doc => activeStatuses.has(doc.status))
   useEffect(() => {
-    if (!uploadsEnabled) return
-    const hasPending = documents.some(d => d.status === 'processing' || d.status === 'queued')
-    if (!hasPending) return
-    const interval = setInterval(() => fetchDocuments(true), 4000)
-    return () => clearInterval(interval)
-  }, [documents, fetchDocuments, uploadsEnabled])
+    if (!hasActiveJob || ingestionAccepting === false) return
+    const controller = new AbortController()
+    let delay = 4000
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      if (document.visibilityState === 'visible') {
+        const ok = await fetchDocuments(true, controller.signal)
+        delay = ok ? 4000 : Math.min(delay * 2, 30000)
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, delay)
+    }
+    timer = setTimeout(poll, delay)
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [hasActiveJob, ingestionAccepting, fetchDocuments])
+
+  const handleProcessingAction = async (id: string, action: 'retry' | 'cancel') => {
+    setActingOn(id)
+    setError(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('Sign in to manage processing.')
+      const res = await fetch(`${API_URL}/api/v1/documents/${id}/${action}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      })
+      if (!res.ok) {
+        await fetchDocuments(true)
+        if (action === 'retry' && res.status === 503) {
+          const data = await res.json()
+          throw new Error(data.detail || 'Could not retry this document.')
+        }
+        throw new Error(action === 'retry' ? 'Could not retry this document.' : 'Could not cancel processing.')
+      }
+      await fetchDocuments()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not update processing.')
+    } finally {
+      setActingOn(null)
+    }
+  }
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file || !uploadsEnabled) return
+    if (!file || ingestionAccepting !== true) return
 
     setIsUploading(true)
     setError(null)
@@ -98,6 +167,7 @@ export function DocumentDashboard() {
       })
 
       if (!signedUrlRes.ok) {
+        if (signedUrlRes.status === 503) await fetchDocuments(true)
         const errData = await signedUrlRes.json()
         throw new Error(errData.detail || 'Failed to get upload URL')
       }
@@ -134,6 +204,7 @@ export function DocumentDashboard() {
       })
 
       if (!registerRes.ok) {
+        if (registerRes.status === 503) await fetchDocuments(true)
         const errData = await registerRes.json()
         throw new Error(errData.detail || 'Failed to register document')
       }
@@ -186,8 +257,9 @@ export function DocumentDashboard() {
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Your Documents</h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-            {uploadsEnabled ? 'Upload and manage your documents for processing.' :
-              'Uploads and processing are temporarily paused. Your existing ready documents are available.'}
+            {ingestionAccepting === false
+              ? 'Document ingestion is temporarily unavailable. You can still open ready documents.'
+              : 'Manage your indexed documents and uploads.'}
           </p>
         </div>
         
@@ -196,13 +268,13 @@ export function DocumentDashboard() {
             type="file"
             ref={fileInputRef}
             onChange={handleUpload}
-            disabled={!uploadsEnabled || isUploading}
+            disabled={isUploading || ingestionAccepting !== true}
             className="hidden"
             accept=".pdf,.docx,.png,.jpg,.jpeg"
           />
           <button
             onClick={() => fileInputRef.current?.click()}
-            disabled={!uploadsEnabled || isUploading}
+            disabled={isUploading || ingestionAccepting !== true}
             className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 disabled:pointer-events-none disabled:opacity-50 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 h-10 px-6 py-2 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 shadow-sm"
           >
             {isUploading ? (
@@ -238,18 +310,16 @@ export function DocumentDashboard() {
             <FileText className="w-8 h-8 text-zinc-400" />
           </div>
           <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-2">No documents yet</h3>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm mb-6">
-            {uploadsEnabled ? 'Upload your first document to start asking questions.' :
-              'Documents will appear here when they are available.'}
-          </p>
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={!uploadsEnabled || isUploading}
-            className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors bg-white border border-zinc-200 text-zinc-900 hover:bg-zinc-50 h-10 px-6 py-2 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
-          >
-            <Upload className="w-4 h-4" />
-            Upload your first document
-          </button>
+          {ingestionAccepting === true && (
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+              className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors bg-white border border-zinc-200 text-zinc-900 hover:bg-zinc-50 h-10 px-6 py-2 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+            >
+              <Upload className="w-4 h-4" />
+              Upload your first document
+            </button>
+          )}
         </div>
       ) : (
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 overflow-hidden shadow-sm">
@@ -283,15 +353,20 @@ export function DocumentDashboard() {
                           ? 'bg-green-50 text-green-700 border-green-200/60 dark:bg-green-500/10 dark:text-green-400 dark:border-green-500/20'
                           : doc.status === 'failed'
                           ? 'bg-red-50 text-red-700 border-red-200/60 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20'
-                          : doc.status === 'processing' || doc.status === 'queued'
+                          : activeStatuses.has(doc.status)
                           ? 'bg-yellow-50 text-yellow-700 border-yellow-200/60 dark:bg-yellow-500/10 dark:text-yellow-400 dark:border-yellow-500/20'
                           : 'bg-zinc-100 text-zinc-800 border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
                       }`}>
-                        {(doc.status === 'processing' || doc.status === 'queued') && (
+                        {activeStatuses.has(doc.status) && (
                           <Loader2 className="w-3 h-3 animate-spin" />
                         )}
-                        {doc.status}
+                        {processingLabel(doc)}
                       </span>
+                      {doc.status === 'failed' && (
+                        <p className="mt-1 max-w-56 whitespace-normal text-xs text-zinc-500">
+                          {errorLabels[doc.processing_error ?? ''] ?? 'Processing failed.'}
+                        </p>
+                      )}
                     </td>
                     <td className="px-6 py-4 text-zinc-500 dark:text-zinc-400 font-medium">
                       {formatBytes(doc.file_size_bytes)}
@@ -312,12 +387,26 @@ export function DocumentDashboard() {
                           >
                             Ask AI <ArrowRight className="w-3 h-3" />
                           </Link>
-                        ) : (doc.status === 'processing' || doc.status === 'queued') ? (
-                          <span className="inline-flex items-center bg-zinc-100 text-zinc-400 dark:bg-zinc-900 dark:text-zinc-600 font-medium text-xs rounded-full px-4 py-2 cursor-not-allowed border border-transparent">
-                            Processing...
-                          </span>
+                        ) : ingestionAccepting === true && (doc.status === 'failed' || doc.status === 'cancelled') ? (
+                          <button
+                            type="button"
+                            disabled={actingOn !== null}
+                            onClick={() => handleProcessingAction(doc.id, 'retry')}
+                            className="rounded-full border px-3 py-2 text-xs font-medium disabled:opacity-50"
+                          >
+                            Retry
+                          </button>
+                        ) : activeStatuses.has(doc.status) ? (
+                          <button
+                            type="button"
+                            disabled={actingOn !== null}
+                            onClick={() => handleProcessingAction(doc.id, 'cancel')}
+                            className="rounded-full px-3 py-2 text-xs font-medium text-zinc-500 disabled:opacity-50"
+                          >
+                            Cancel processing
+                          </button>
                         ) : null}
-                        
+
                         <button 
                           onClick={() => handleDelete(doc.id)}
                           className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/30 rounded-full transition-colors ml-2"

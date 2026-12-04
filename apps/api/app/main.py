@@ -2,52 +2,21 @@
 DocuMind AI — FastAPI Application Entry Point.
 """
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.ai.processing_orchestrator import run_orphan_recovery
 from app.api.v1.router import api_v1_router
 from app.core.config import settings
-from app.repositories import job_repository
+from app.core.backend_io import blocking_io, close_backend_client
 
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Orphan recovery loop
-# ---------------------------------------------------------------------------
-
-async def _orphan_recovery_loop():
-    """
-    Runs indefinitely, calling run_orphan_recovery every RECOVERY_INTERVAL_SECONDS.
-
-    This ensures that any job silently killed by OOM or SIGKILL (which bypasses
-    Python's try/except) gets marked FAILED within a bounded time window, so users
-    always see a terminal state (ready or failed) and never see infinite PROCESSING.
-    """
-    RECOVERY_INTERVAL_SECONDS = 300  # every 5 minutes
-    while True:
-        await asyncio.sleep(RECOVERY_INTERVAL_SECONDS)
-        await run_orphan_recovery()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    recovery_task = None
-    if settings.legacy_ingestion_enabled:
-        try:
-            count = job_repository.fail_stale_jobs("Process restarted — job was orphaned.")
-            if count:
-                logger.warning("[STARTUP] Marked %s stale job(s) as failed.", count)
-        except Exception as e:
-            logger.error("[STARTUP] Stale job sweep failed: %s", type(e).__name__)
-        recovery_task = asyncio.create_task(_orphan_recovery_loop())
-        logger.info("[STARTUP] Orphan recovery loop started.")
-
     # 3. Model availability diagnostics
     if settings.groq_api_key:
         try:
@@ -88,13 +57,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        if recovery_task is not None:
-            recovery_task.cancel()
-            try:
-                await recovery_task
-            except asyncio.CancelledError:
-                pass
-            logger.info("[SHUTDOWN] Orphan recovery loop stopped.")
+        await blocking_io(close_backend_client)
 
 
 app = FastAPI(

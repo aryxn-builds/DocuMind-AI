@@ -4,9 +4,8 @@ DocuMind AI — Documents Endpoints.
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.config import settings
 from app.core.security import get_current_user
 from app.repositories import document_repository, job_repository
 from app.schemas.document import (
@@ -19,15 +18,16 @@ from app.schemas.document import (
     SignedUrlResponse,
 )
 from app.services import document_service
+from app.services.quota_service import admit_request
 
 router = APIRouter()
 
 
-def require_legacy_ingestion() -> None:
-    if not settings.legacy_ingestion_enabled:
+def require_ingestion_enabled() -> None:
+    if not document_service.ingestion_available():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Document uploads and processing are temporarily paused.",
+            detail="Document ingestion is temporarily unavailable.",
         )
 
 
@@ -67,7 +67,6 @@ def get_document_debug_status(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
-    document_service.require_available_document_path(doc, user_id, document_id)
     job = job_repository.get_job_by_document(document_id, user_id)
 
     return {
@@ -76,6 +75,8 @@ def get_document_debug_status(
         "document_created_at": doc.get("created_at"),
         "document_title": doc.get("title"),
         "document_file_type": doc.get("file_type"),
+        "job_stage": job.get("stage") if job else None,
+        "job_attempts": job.get("attempts") if job else None,
         "job_id": job.get("id") if job else None,
         "job_status": job.get("status") if job else None,
         "job_created_at": job.get("created_at") if job else None,
@@ -101,7 +102,8 @@ def get_signed_url(
     The response includes the `file_path` you must use when uploading, as well as the
     `document_id` to use during the registration step.
     """
-    require_legacy_ingestion()
+    require_ingestion_enabled()
+    admit_request("upload", user_id, request.file_size_bytes)
     return document_service.get_upload_url(user_id=user_id, request=request)
 
 
@@ -111,25 +113,26 @@ def get_signed_url(
     status_code=status.HTTP_201_CREATED,
     summary="Register a successfully uploaded document",
 )
-async def register_document(
+def register_document(
     request: DocumentRegisterRequest,
-    background_tasks: BackgroundTasks,
     user_id: str = Depends(get_current_user),
 ):
-    """
-    Called after the client has successfully uploaded the file to the signed URL.
-    This endpoint verifies the upload and queues the processing job.
+    """Verify the upload and durably register one ingestion job."""
+    require_ingestion_enabled()
+    admit_request("register", user_id)
+    return document_service.register_document(user_id=user_id, request=request)
 
-    The processing job runs as a sync background task (via Starlette's
-    anyio thread pool), not as an async coroutine. This is intentional —
-    it is more reliable on Render's free tier where async coroutines
-    can be silently dropped if the process lifecycle ends between the
-    HTTP response and the task completion.
-    """
-    require_legacy_ingestion()
-    return document_service.register_document(
-        user_id=user_id, request=request, background_tasks=background_tasks
-    )
+
+@router.post("/{document_id}/retry", response_model=DocumentRegisterResponse)
+def retry_document(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
+    require_ingestion_enabled()
+    admit_request("retry", user_id)
+    return document_service.control_ingestion(user_id, document_id, "retry")
+
+
+@router.post("/{document_id}/cancel", response_model=DocumentRegisterResponse)
+def cancel_ingestion(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
+    return document_service.control_ingestion(user_id, document_id, "cancel")
 
 
 @router.get(
@@ -146,14 +149,12 @@ def list_documents(
     """
     Retrieve a paginated list of documents.
     """
-    response = document_service.list_documents(
+    return document_service.list_documents(
         user_id=user_id,
         status_filter=status_filter,
         limit=limit,
         cursor=cursor,
     )
-    response.uploads_enabled = settings.legacy_ingestion_enabled
-    return response
 
 
 @router.get(

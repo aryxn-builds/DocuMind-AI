@@ -16,6 +16,7 @@ from app.schemas.chat import (
     SearchRequest,
     SearchResponse,
 )
+from app.services.quota_service import acquire_stream, admit_request, release_stream
 from app.services.rag_service import rag_service
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 
@@ -26,7 +27,7 @@ router = APIRouter()
 
 def require_owned_document(document_id: uuid.UUID, user_id: str) -> None:
     document = document_repository.get_document_by_id(document_id, user_id)
-    if not document or document.get("status") == "deleting":
+    if not document or document.get("status") != "ready":
         raise HTTPException(404, "Document not found")
 
 @router.post("/conversations", response_model=ConversationResponse)
@@ -85,7 +86,14 @@ def get_conversation(
         citations_by_msg.setdefault(c["message_id"], []).append(c)
 
     for msg in messages_data:
-        msg["citations"] = citations_by_msg.get(msg["id"], [])
+        citations = citations_by_msg.get(msg["id"], [])
+        metadata = msg.get("metadata") or {}
+        order = {cid: index for index, cid in enumerate(metadata.get("verified_source_ids") or [])}
+        if order:
+            citations.sort(key=lambda citation: order.get(str(citation["chunk_id"]), len(order)))
+        msg["citations"] = citations
+        for key in ("provider", "model", "tokens_used"):
+            msg[key] = metadata.get(key)
 
     convo["messages"] = messages_data
     return convo
@@ -95,6 +103,7 @@ def semantic_search(
     request: SearchRequest,
     user_id: str = Depends(get_current_user)
 ):
+    admit_request("search", user_id)
     try:
         return retrieval_service.search(user_id, request)
     except EvidenceUnavailable:
@@ -117,9 +126,13 @@ async def send_message_stream(
         document_id = uuid.UUID(convo["document_id"])
         if request.document_id is not None and request.document_id != document_id:
             raise HTTPException(404, "Document not found")
+        await run_in_threadpool(require_owned_document, document_id, user_id)
         request = request.model_copy(update={"document_id": document_id})
     elif request.document_id is not None:
         await run_in_threadpool(require_owned_document, request.document_id, user_id)
+
+    await run_in_threadpool(admit_request, "chat", user_id)
+    lease = await run_in_threadpool(acquire_stream, user_id)
 
     async def generate_sse():
         import time
@@ -148,6 +161,9 @@ async def send_message_stream(
             logger.error("rag.stream_failed error_type=%s", type(e).__name__)
             error_data = json.dumps({"error": "Generation failed. Please try again."})
             yield f"data: {error_data}\n\n"
+        finally:
+            if lease:
+                await run_in_threadpool(release_stream, lease)
 
     return StreamingResponse(
         generate_sse(),

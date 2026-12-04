@@ -39,7 +39,7 @@ export function DocumentWorkspaceClient({
   )
   const [sidebarRefreshTrigger, setSidebarRefreshTrigger] = useState(0)
 
-  const [metadata, setMetadata] = useState<{ token: string; pageCount: number | null }>()
+  const [metadata, setMetadata] = useState<{ token: string; pageCount: number | null; ready: boolean }>()
   const [navigation, setNavigation] = useState<{ token: string; page: number; revision: number }>()
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false)
   const pageCount = metadata?.token === accessToken ? metadata.pageCount : null
@@ -60,11 +60,12 @@ export function DocumentWorkspaceClient({
         if (!controller.signal.aborted) {
           setMetadata({
             token: accessToken,
+            ready: data?.status === "ready",
             pageCount: data?.file_type === 'application/pdf' ? physicalPage(data.page_count) : null,
           })
         }
       } catch {
-        if (!controller.signal.aborted) setMetadata({ token: accessToken, pageCount: null })
+        if (!controller.signal.aborted) setMetadata({ token: accessToken, pageCount: null, ready: false })
       }
     }
     void loadPageCount()
@@ -205,6 +206,7 @@ export function DocumentWorkspaceClient({
             onMessageSent={handleMessageSent}
             onCitationSelected={handleCitationSelected}
             pageCount={pageCount}
+            documentReady={metadata?.token === accessToken && metadata.ready}
           />
         </div>
       </div>

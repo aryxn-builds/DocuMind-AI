@@ -25,6 +25,7 @@ import time
 
 from app.ai.models import Chunk
 from app.core.config import settings
+from app.services.quota_service import QuotaDenied, reserve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,6 @@ logger = logging.getLogger(__name__)
 GEMINI_EMBEDDING_MODEL = "gemini-embedding-2"
 
 # Maximum texts per embed_content call (Gemini API limit: 250).
-GEMINI_BATCH_LIMIT = 100  # conservative — keeps response size manageable
 
 
 class EmbeddingService:
@@ -55,7 +55,7 @@ class EmbeddingService:
 
     def _initialize(self):
         self.model_name = GEMINI_EMBEDDING_MODEL
-        self.batch_size = GEMINI_BATCH_LIMIT
+        self.batch_size = settings.embedding_batch_size
         self._client = None
 
     def _get_client(self):
@@ -74,7 +74,7 @@ class EmbeddingService:
                 from google import genai
                 self._client = genai.Client(
                     api_key=settings.gemini_api_key,
-                    http_options={"api_version": "v1"},
+                    http_options={"api_version": "v1", "timeout": 20000, "retry_options": {"attempts": 1}},
                 )
                 logger.info(
                     "[EMBEDDING] Gemini client initialised "
@@ -107,7 +107,7 @@ class EmbeddingService:
             for t in texts
         ]
 
-    def embed(self, chunks: list[Chunk]) -> list[tuple[Chunk, list[float]]]:
+    def embed(self, chunks: list[Chunk], *, attempts: int = 4) -> list[tuple[Chunk, list[float]]]:
         """
         Embeds a list of Chunks using the Gemini Embedding API.
 
@@ -135,12 +135,13 @@ class EmbeddingService:
             # Build separate Content objects — one per text.
             contents = self._build_contents(texts)
 
-            retries = 4
+            retries = attempts
             backoff = 2.0
             last_exc = None
 
             for attempt in range(retries):
                 try:
+                    reserve_provider("gemini", self.model_name, sum(len(t.encode()) for t in texts))
                     response = client.models.embed_content(
                         model=self.model_name,
                         contents=contents,
@@ -168,6 +169,7 @@ class EmbeddingService:
                         f"{len(embeddings)}"
                     )
 
+                    batch_result = []
                     for idx, (chunk, emb) in enumerate(
                         zip(batch, embeddings, strict=True)
                     ):
@@ -182,7 +184,9 @@ class EmbeddingService:
                                 f"Expected 768 dimensions, got "
                                 f"{len(vector)} at index {idx}"
                             )
-                        result.append((chunk, vector))
+                        batch_result.append((chunk, vector))
+
+                    result.extend(batch_result)
 
                     logger.info(
                         f"[EMBEDDING] dimensions_verified=768 "
@@ -195,11 +199,13 @@ class EmbeddingService:
                     last_exc = None
                     break
 
+                except QuotaDenied:
+                    raise
                 except Exception as exc:
                     last_exc = exc
                     logger.warning(
                         f"[EMBEDDING] batch attempt "
-                        f"{attempt + 1}/{retries} failed: {exc}"
+                        f"{attempt + 1}/{retries} failed: {type(exc).__name__}"
                     )
                     if attempt < retries - 1:
                         wait_time = 22.0 if ("429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc)) else backoff
@@ -207,14 +213,7 @@ class EmbeddingService:
                         backoff *= 2
 
             if last_exc is not None:
-                logger.error(
-                    f"[EMBEDDING] batch permanently failed: "
-                    f"{last_exc}"
-                )
-                raise RuntimeError(
-                    f"Embedding generation failed after "
-                    f"{retries} attempts: {last_exc}"
-                ) from last_exc
+                raise last_exc
 
         return result
 
@@ -236,6 +235,7 @@ class EmbeddingService:
 
         for attempt in range(retries):
             try:
+                reserve_provider("gemini", self.model_name, len(text.encode()))
                 response = client.models.embed_content(
                     model=self.model_name,
                     contents=contents,
@@ -259,11 +259,13 @@ class EmbeddingService:
                     )
                 return list(vector)
 
+            except QuotaDenied:
+                raise
             except Exception as exc:
                 last_exc = exc
                 logger.warning(
                     f"[EMBEDDING] query attempt "
-                    f"{attempt + 1}/{retries} failed: {exc}"
+                    f"{attempt + 1}/{retries} failed: {type(exc).__name__}"
                 )
                 if attempt < retries - 1:
                     time.sleep(backoff)

@@ -15,6 +15,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.config import settings
+
 # ---------------------------------------------------------------------------
 # Constants (mirrors DATABASE_SCHEMA.md §3.2 and §3.9 status enums)
 # ---------------------------------------------------------------------------
@@ -26,10 +28,7 @@ ALLOWED_MIME_TYPES: dict[str, str] = {
     ".jpeg": "image/jpeg",
 }
 
-DOCUMENT_STATUS_VALUES = frozenset({"pending", "queued", "processing", "ready", "failed"})
-JOB_STATUS_VALUES = frozenset({"queued", "processing", "completed", "failed"})
-
-MAX_FILE_SIZE_BYTES: int = 25 * 1024 * 1024  # 25 MB
+DOCUMENT_STATUS_VALUES = frozenset({"pending", "queued", "processing", "retrying", "ready", "failed", "cancelled", "deleting"})
 
 
 # ===========================================================================
@@ -49,22 +48,20 @@ class SignedUrlRequest(BaseModel):
     )
     file_type: str = Field(
         ...,
+        max_length=127,
         description="MIME type of the file (e.g., 'application/pdf').",
     )
     file_size_bytes: int = Field(
         ...,
         gt=0,
-        description="File size in bytes. Must be > 0 and ≤ 25 MB.",
+        description="Positive file size in bytes, within the configured upload limit.",
     )
 
     @field_validator("file_size_bytes")
     @classmethod
     def validate_size(cls, v: int) -> int:
-        if v > MAX_FILE_SIZE_BYTES:
-            raise ValueError(
-                f"File size {v} bytes exceeds maximum allowed size of "
-                f"{MAX_FILE_SIZE_BYTES} bytes (25 MB)."
-            )
+        if v > settings.max_file_size_mb * 1024**2:
+            raise ValueError("File size exceeds the configured upload limit.")
         return v
 
 
@@ -90,10 +87,11 @@ class DocumentRegisterRequest(BaseModel):
     file_path: str = Field(
         ...,
         min_length=1,
+        max_length=700,
         description="The Storage object path returned by signed-url endpoint.",
     )
     original_filename: str = Field(..., min_length=1, max_length=500)
-    file_type: str = Field(...)
+    file_type: str = Field(..., max_length=127)
     file_size_bytes: int = Field(..., gt=0)
     title: str | None = Field(
         default=None,
@@ -124,6 +122,8 @@ class DocumentResponse(BaseModel):
     file_size_bytes: int
     status: str
     page_count: int | None = None
+    processing_stage: str | None = None
+    processing_error: str | None = None
     processing_metadata: dict | None = None
     created_at: datetime
     updated_at: datetime
@@ -135,6 +135,10 @@ class DocumentStatusResponse(BaseModel):
     """Lightweight polling response for status checks."""
 
     status: str
+    job_id: uuid.UUID | None = None
+    stage: str | None = None
+    attempts: int = 0
+    next_retry_at: datetime | None = None
     progress: float | None = Field(default=None, ge=0.0, le=1.0)
     error_details: dict | None = None
 
@@ -145,6 +149,7 @@ class DocumentListResponse(BaseModel):
     documents: list[DocumentResponse]
     next_cursor: str | None = None
     total: int
+    ingestion_accepting: bool = False
     uploads_enabled: bool = False
 
 

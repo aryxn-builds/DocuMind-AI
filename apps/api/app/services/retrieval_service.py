@@ -95,11 +95,11 @@ class RetrievalService:
                 and (request.document_id is None or document_id == str(request.document_id))
                 and math.isfinite(point.score)
             ):
-                candidates.append((chunk_id, document_id, point.score))
+                candidates.append((chunk_id, document_id, payload.get("ingestion_generation"), point.score))
 
         try:
             rows = chunk_repository.get_chunks_by_ids(
-                list(dict.fromkeys(chunk_id for chunk_id, _, _ in candidates)), user_id
+                list(dict.fromkeys(chunk_id for chunk_id, _, _, _ in candidates)), user_id
             )
         except Exception as exc:
             logger.warning("retrieval.evidence_validation_failed error_type=%s", type(exc).__name__)
@@ -108,13 +108,14 @@ class RetrievalService:
         chunks = {row["id"]: row for row in rows}
         results = []
         seen = set()
-        for chunk_id, document_id, score in candidates:
+        for chunk_id, document_id, generation, score in candidates:
             chunk = chunks.get(chunk_id)
             if (
                 not chunk
                 or chunk_id in seen
                 or chunk.get("qdrant_point_id") != chunk_id
                 or chunk.get("document_id") != document_id
+                or chunk.get("ingestion_generation") != generation
                 or (request.page_numbers and chunk.get("page_number") not in request.page_numbers)
                 or not (chunk.get("content_preview") or "").strip()
             ):

@@ -5,6 +5,8 @@ All settings are loaded from environment variables (via .env file in development
 Never hardcode secrets here.
 """
 
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,7 +25,6 @@ class Settings(BaseSettings):
     app_name: str = "DocuMind AI"
     app_version: str = "0.1.0"
     debug: bool = False
-    legacy_ingestion_enabled: bool = False
 
     # --------------------------------------------------
     # CORS
@@ -37,6 +38,29 @@ class Settings(BaseSettings):
     # Supabase
     # --------------------------------------------------
     supabase_url: str = Field(default="", description="Supabase project URL.")
+    supabase_jwt_issuer: str | None = Field(default=None, description="Explicit issuer for split local networking.")
+    backend_pool_size: int = Field(default=12, ge=1, le=64)
+    request_io_slots: int = Field(default=12, ge=1, le=64)
+    chat_stream_slots: int = Field(default=12, ge=1, le=64)
+    query_cache_entries: int = Field(default=128, ge=0, le=1024)
+    query_cache_ttl_seconds: int = Field(default=180, ge=1, le=900)
+    query_cache_valkey_url: str = ""
+    provider_slots: int = Field(default=4, ge=1, le=32)
+    embedding_slots: int = Field(default=4, ge=1, le=32)
+    quota_enabled: bool = False
+    request_limits: dict[str, tuple[int, int]] = Field(default_factory=lambda: {
+        "chat": (12, 60), "search": (30, 120), "upload": (6, 30),
+        "register": (12, 60), "retry": (6, 30),
+    })
+    daily_upload_bytes_per_user: int = Field(default=100 * 1024**2, ge=1)
+    stored_documents_per_user: int = Field(default=50, ge=1)
+    declared_storage_global_bytes: int = Field(default=500 * 1024**2, ge=1)
+    global_active_streams: int = Field(default=12, ge=1, le=64)
+    user_active_streams: int = Field(default=2, ge=1, le=32)
+    provider_free_budgets: dict[str, dict[str, int]] = Field(default_factory=dict)
+    chat_deadline_seconds: int = Field(default=45, ge=1, le=180)
+    generation_output_tokens: int = Field(default=2500, ge=128, le=8192)
+    generation_input_bytes: int = Field(default=48000, ge=8000, le=200000)
     supabase_anon_key: str = Field(default="", description="Supabase anon/public key.")
     supabase_service_role_key: str = Field(
         default="",
@@ -97,10 +121,20 @@ class Settings(BaseSettings):
     )
     max_pages: int = Field(default=500, description="Document page limit.")
     max_vision_calls_per_doc: int = Field(default=20, description="Gemini budget per document.")
-    processing_timeout_seconds: int = Field(default=300, description="Per-document processing timeout.")
-    concurrent_processing_limit: int = Field(default=3, description="Max simultaneous background jobs.")
+    processing_timeout_seconds: int = Field(default=300, ge=1)
+    legacy_ingestion_enabled: bool = False
+    ingestion_execution_mode: Literal["dedicated_worker", "disabled"] = "disabled"
+    concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
+    ingestion_user_concurrency: int = Field(default=1, ge=1, le=4)
+    ingestion_max_retries: int = Field(default=3, ge=0, le=10)
+    ingestion_retry_initial_seconds: int = Field(default=10, ge=1, le=86400)
+    ingestion_retry_max_seconds: int = Field(default=300, ge=1, le=86400)
+    ingestion_lease_seconds: int = Field(default=60, ge=15, le=600)
+    ingestion_poll_seconds: float = Field(default=2, gt=0, le=60)
+    ingestion_idle_poll_seconds: float = Field(default=30, ge=2, le=300)
+    ingestion_shutdown_seconds: int = Field(default=20, ge=0, le=120)
     min_image_size_px: int = Field(default=100, description="Skip images smaller than this.")
-    embedding_batch_size: int = Field(default=32, description="Sentence-transformers batch size.")
+    embedding_batch_size: int = Field(default=100, ge=1, le=100)
 
     # --------------------------------------------------
     # Langfuse (Observability)
@@ -115,7 +149,7 @@ class Settings(BaseSettings):
     # --------------------------------------------------
     # Upload Limits
     # --------------------------------------------------
-    max_file_size_mb: int = Field(default=25, description="Maximum upload file size in megabytes.")
+    max_file_size_mb: int = Field(default=25, ge=1)
     allowed_file_types: str = Field(
         default="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg",
         description="Comma-separated list of allowed MIME types.",

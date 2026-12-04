@@ -11,6 +11,8 @@ except ImportError:
 
 from app.ai.tracer import observe
 from app.core.config import settings
+from app.core.backend_io import blocking_io
+from app.services.quota_service import reserve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -144,10 +146,15 @@ class AIGateway:
             self._groq_client_loop = current_loop
             
         use_model = model or self.groq_model
+        estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
+        if estimated > settings.generation_input_bytes:
+            raise ValueError("Generation input is too large.")
+        await blocking_io(reserve_provider, "groq", use_model, estimated + settings.generation_output_tokens)
         stream = await self.groq_client.chat.completions.create(
             messages=messages,
             model=use_model,
             temperature=0.1,
+            max_completion_tokens=settings.generation_output_tokens,
             stream=True
         )
         async for chunk in stream:
@@ -170,6 +177,10 @@ class AIGateway:
             self._gemini_client_loop = current_loop
 
         use_model = model or self.gemini_model
+        estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
+        if estimated > settings.generation_input_bytes:
+            raise ValueError("Generation input is too large.")
+        await blocking_io(reserve_provider, "gemini", use_model, estimated + settings.generation_output_tokens)
         gemini_messages = []
         system_instruction = None
         for msg in messages:
@@ -190,6 +201,7 @@ class AIGateway:
                     contents=gemini_messages,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
+                        max_output_tokens=settings.generation_output_tokens,
                         automatic_function_calling={"disable": True}
                     )
                 )

@@ -50,7 +50,7 @@ def test_paused_initialization_keeps_compatible_collection_read_only(service):
 
 def test_paused_initialization_refuses_to_create_collection(service):
     service.client.collection_exists.return_value = False
-    with pytest.raises(RuntimeError, match="ingestion is paused"):
+    with pytest.raises(RuntimeError, match="must already exist"):
         service._ensure_collection()
 
     service.client.create_collection.assert_not_called()

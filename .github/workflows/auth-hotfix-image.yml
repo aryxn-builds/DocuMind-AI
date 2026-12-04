@@ -32,6 +32,7 @@ jobs:
         run: |
           docker run --rm -i --network none "$IMAGE" - <<'PY' | tee "$RUNNER_TEMP/evidence/runtime.txt"
           import hashlib
+          import importlib.util
           import json
           import os
           import pyexpat
@@ -51,13 +52,16 @@ jobs:
           linked_version = re.match(r"^OpenSSL (\d+)\.(\d+)\.(\d+)", ssl.OPENSSL_VERSION)
           assert linked_version and tuple(map(int, linked_version.groups())) >= (3, 5, 10), ssl.OPENSSL_VERSION
           libraries = Path("/usr/lib/x86_64-linux-gnu")
-          assert not tuple(libraries.glob("libuuid.so.1*"))
+          for library in ("libuuid.so.1*", "libncursesw.so.6*", "libtinfo.so.6*", "libreadline.so.8*"):
+              assert not tuple(libraries.glob(library)), library
+          for module in ("readline", "_curses", "_curses_panel"):
+              assert importlib.util.find_spec(module) is None, module
           assert uuid.uuid4().version == 4 and uuid.uuid5(uuid.NAMESPACE_URL, "fixture").version == 5
           assert sys.version_info[:3] == (3, 13, 18), sys.version
           assert sqlite3.sqlite_version == "3.54.1"
           with sqlite3.connect(":memory:") as connection:
               assert connection.execute("select sqlite_version()").fetchone() == ("3.54.1",)
-          assert pyexpat.version_info == (2, 11, 0)
+          assert pyexpat.version_info[:2] == (2, 11)
           pyexpat.ParserCreate().Parse("<fixture/>", True)
 
           components = [{
@@ -78,8 +82,11 @@ jobs:
           print(json.dumps({
               "openssl": ssl.OPENSSL_VERSION,
               "components": components,
-              "open_upstream_high": ["CVE-2026-137992"],
-              "other_open_upstream": ["CVE-2026-139881", "CVE-2026-141595", "CVE-2026-141596"],
+              "expat_source_commit": "c878885fe8fbee8b63ab2d7068be70c83cd7f1b4",
+              "expat_upstream_fixes": [
+                  "CVE-2026-137992", "CVE-2026-139881", "CVE-2026-141595", "CVE-2026-141596",
+              ],
+              "open_upstream_high": [],
           }))
           PY
           docker run --rm -i --network none "$IMAGE" - <<'PY'

@@ -28,6 +28,7 @@ jobs:
           docker image save "$IMAGE" -o "$RUNNER_TEMP/image.tar"
       - name: Check runtime, authorization and parser regressions
         id: regressions
+        shell: bash
         run: |
           docker run --rm -i --network none "$IMAGE" - <<'PY' | tee "$RUNNER_TEMP/evidence/runtime.txt"
           import os
@@ -40,6 +41,8 @@ jobs:
               assert shutil.which(executable) is None, executable
           assert not Path("/usr/lib/systemd/systemd-homed").exists()
           assert ssl.create_default_context().get_ca_certs()
+          assert ssl.OPENSSL_VERSION_INFO[:3] >= (3, 5, 10), ssl.OPENSSL_VERSION
+          print(ssl.OPENSSL_VERSION)
           print("non-root runtime, working TLS trust store, and unused OS executables absent")
           PY
           docker run --rm -i --network none "$IMAGE" - <<'PY'
@@ -65,20 +68,19 @@ jobs:
           document.save(output)
           assert Document(BytesIO(output.getvalue())).paragraphs[0].text == "Synthetic DOCX"
           PY
-          docker buildx build --platform linux/amd64 --target qualification-tools \
-            --output "type=local,dest=$RUNNER_TEMP/qualification-tools" "$RUNNER_TEMP/source/apps/api"
+          docker buildx build --load --platform linux/amd64 --target qualification \
+            --tag documind-auth:test "$RUNNER_TEMP/source/apps/api"
           docker run --rm --network none -e DEBUG=false \
-            -e PYTHONPATH=/app:/opt/python:/tmp/qualification-tools \
-            --mount "type=bind,source=$RUNNER_TEMP/qualification-tools,target=/tmp/qualification-tools,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests/api,target=/tmp/documind-api-tests,readonly" \
-            "$IMAGE" -m pytest -q -p no:cacheprovider \
+            documind-auth:test -m pytest -q -p no:cacheprovider \
               /tmp/documind-api-tests/test_conversation_hotfix.py \
               /tmp/documind-api-tests/test_legacy_ingestion_pause.py \
+              /tmp/documind-api-tests/test_qdrant_recovery_guard.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
-          api_container=$(docker run --rm -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")
-          trap 'docker rm -f "$api_container" >/dev/null 2>&1 || true' EXIT
+          api_container=$(docker run -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")
+          trap 'docker logs "$api_container"; docker rm -f "$api_container" >/dev/null' EXIT
           api_port=$(docker port "$api_container" 18000/tcp | cut -d: -f2)
-          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused \
+          curl --fail --silent --show-error --retry 8 --retry-delay 1 --retry-all-errors \
             "http://127.0.0.1:$api_port/health" | tee "$RUNNER_TEMP/evidence/health.txt"
       - name: Scan the exact image without publishing it
         if: always() && !cancelled() && steps.regressions.outcome != 'skipped'

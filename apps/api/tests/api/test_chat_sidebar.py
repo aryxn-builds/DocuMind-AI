@@ -302,7 +302,7 @@ def test_first_message_creates_exactly_one_conversation(mock_documents, mock_con
     _override_user()
     doc_id = str(uuid.uuid4())
     convo_id = str(uuid.uuid4())
-    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "completed"}
+    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "ready"}
     stub = _make_convo(convo_id=convo_id, doc_id=doc_id)
     mock_convo.create_conversation.return_value = stub
 

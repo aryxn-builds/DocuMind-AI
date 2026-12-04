@@ -18,7 +18,7 @@ def chunk_records(chunks: list[Chunk]) -> list[dict]:
         {
             "id": chunk.chunk_id,
             "chunk_index": chunk.chunk_index,
-            "content_preview": chunk.content_preview,
+            "content_preview": chunk.content[:1200],
             "chunk_type": chunk.chunk_type,
             "page_number": chunk.page_number,
             "position_metadata": {

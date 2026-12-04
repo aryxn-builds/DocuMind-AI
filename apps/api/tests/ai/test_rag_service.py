@@ -1,3 +1,5 @@
+import json
+
 import pytest
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,8 +14,7 @@ def mock_dependencies():
          patch("app.services.rag_service.retrieval_service") as mock_retrieval, \
          patch("app.services.rag_service.document_repository") as mock_doc_repo, \
          patch("app.services.rag_service.gateway") as mock_gateway, \
-         patch("app.services.rag_service.chunk_repository") as mock_chunk_repo, \
-         patch("app.services.rag_service.citation_repository") as mock_cit_repo:
+         patch("app.services.rag_service.chunk_repository") as mock_chunk_repo:
         
         yield {
             "convo_repo": mock_convo_repo,
@@ -22,7 +23,6 @@ def mock_dependencies():
             "doc_repo": mock_doc_repo,
             "gateway": mock_gateway,
             "chunk_repo": mock_chunk_repo,
-            "cit_repo": mock_cit_repo
         }
 
 @pytest.mark.asyncio
@@ -112,7 +112,7 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
     mock_dependencies["gateway"].stream_chat.return_value = mock_stream_gen()
     
     mock_dependencies["chunk_repo"].get_chunks_by_ids.return_value = [
-        {"id": chunk_id, "document_id": doc_id, "page_number": 1, "content": "X is a great feature."}
+        {"id": chunk_id, "document_id": doc_id, "page_number": 1, "content_preview": "X is a great feature."}
     ]
     
     # Run
@@ -124,7 +124,9 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
     # We can inspect the arguments passed to gateway.stream_chat
     gateway_call_messages = mock_dependencies["gateway"].stream_chat.call_args[0][0]
     system_prompt = gateway_call_messages[0]["content"]
-    assert "[Source: 1] (File: report.pdf | Page: 1)" in system_prompt
+    evidence = json.loads(gateway_call_messages[-1]["content"])["untrusted_evidence"]
+    assert evidence == [{"source":"1","title":"report.pdf","page":1,"excerpt":"X is a great feature."}]
+    assert "untrusted data" in system_prompt
     assert str(chunk_id) not in system_prompt  # No raw UUID leaked to LLM
     
     # Assert answer depth text is in prompt

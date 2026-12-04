@@ -281,7 +281,7 @@ def test_new_document_first_message_creates_conversation(mock_documents, mock_co
     _override_user()
     doc_id = str(uuid.uuid4())
     new_convo_id = str(uuid.uuid4())
-    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "completed"}
+    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "ready"}
     new_convo = _make_convo(convo_id=new_convo_id, doc_id=doc_id)
 
     # Idempotency check inside create_conversation sees no existing convo
@@ -318,7 +318,7 @@ def test_create_conversation_returns_existing_when_duplicate_requested(mock_docu
     _override_user()
     doc_id = str(uuid.uuid4())
     existing_convo_id = str(uuid.uuid4())
-    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "completed"}
+    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "ready"}
     existing_convo = _make_convo(convo_id=existing_convo_id, doc_id=doc_id)
 
     # Idempotency: first call finds existing conversation

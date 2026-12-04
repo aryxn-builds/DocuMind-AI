@@ -47,6 +47,32 @@ jobs:
           docker buildx build --load --platform linux/amd64 --tag "$IMAGE" "$RUNNER_TEMP/source/apps/api"
           docker image inspect "$IMAGE" --format '{{.Id}}' | jq -R --arg sha "$GITHUB_SHA" '{source_sha:$sha,image_id:.}' > "$RUNNER_TEMP/evidence/image.json"
           docker image save "$IMAGE" -o "$RUNNER_TEMP/image.tar"
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          info = json.loads((root / "evidence/image.json").read_text())
+          with tarfile.open(root / "image.tar") as source:
+              def open_blob(digest):
+                  payload = source.extractfile("blobs/" + digest.replace(":", "/")).read()
+                  assert digest == "sha256:" + hashlib.sha256(payload).hexdigest()
+                  return json.loads(payload)
+
+              todo = json.load(source.extractfile("index.json"))["manifests"]
+              matched = set()
+              while todo:
+                  descriptor = todo.pop()
+                  blob = open_blob(descriptor["digest"])
+                  if blob.get("config", {}).get("digest") == info["image_id"]:
+                      matched.add(descriptor["digest"])
+                  todo.extend(blob.get("manifests", []))
+          assert len(matched) == 1
+          info["oci_manifest"] = matched.pop()
+          (root / "evidence/image.json").write_text(json.dumps(info))
+          PY
       - name: Check runtime, authorization and parser regressions
         id: regressions
         shell: bash
@@ -145,6 +171,7 @@ jobs:
               /tmp/documind-tests/services/test_answer_format.py \
               /tmp/documind-tests/services/test_quota_service.py \
               /tmp/documind-tests/services/test_ingestion_worker.py \
+              /tmp/documind-tests/ai/test_processing_orchestrator.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
           api_container=$(docker run -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")
           trap 'docker logs "$api_container"; docker rm -f "$api_container" >/dev/null' EXIT

@@ -62,13 +62,11 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
-@patch("app.services.rag_service.citation_repository")
 @patch("app.services.rag_service.document_repository")
 @patch("app.services.rag_service.gateway")
 async def test_citation_injection_rejected(
     mock_gateway,
     mock_documents,
-    mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
@@ -92,7 +90,7 @@ async def test_citation_injection_rejected(
     mock_retrieval.search.return_value = _make_search_response(
         [_make_search_result(real_chunk_id, document_id)]
     )
-    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(document_id)}]
+    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(document_id), "page_number": 1, "content_preview": "Sample chunk content."}]
 
     # LLM response cites the REAL chunk (1) AND an invented chunk (2)
     llm_response = (
@@ -110,11 +108,12 @@ async def test_citation_injection_rejected(
 
     # Check chunks and citations
     text_chunks = [c["content"] for c in chunks if c.get("type") == "chunk"]
-    assert "".join(text_chunks) == llm_response
+    assert "could not verify" in "".join(text_chunks)
+    assert "fake ref" not in "".join(text_chunks)
 
     # Only the real citation should have been passed to the repo
-    mock_citation_repo.create_citations.assert_called_once()
-    persisted = mock_citation_repo.create_citations.call_args[0][1]
+    mock_message_repo.persist_verified_answer.assert_called_once()
+    persisted = mock_message_repo.persist_verified_answer.call_args.kwargs["citations"]
     persisted_chunk_ids = {str(c["chunk_id"]) for c in persisted}
     assert str(real_chunk_id) in persisted_chunk_ids, "real citation must be persisted"
     assert str(fake_chunk_id) not in persisted_chunk_ids, (
@@ -129,11 +128,9 @@ async def test_citation_injection_rejected(
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
-@patch("app.services.rag_service.citation_repository")
 @patch("app.services.rag_service.gateway")
 async def test_unauthorized_conversation_raises(
     mock_gateway,
-    mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
@@ -159,7 +156,7 @@ async def test_unauthorized_conversation_raises(
     # Ensure no LLM call and no DB write happened
     mock_gateway.stream_chat.assert_not_called()
     mock_message_repo.create_message.assert_not_called()
-    mock_citation_repo.create_citations.assert_not_called()
+    mock_message_repo.persist_verified_answer.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -219,11 +216,9 @@ async def test_groq_4xx_no_gemini_fallback():
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
-@patch("app.services.rag_service.citation_repository")
 @patch("app.services.rag_service.gateway")
 async def test_no_verified_evidence_does_not_call_gateway(
     mock_gateway,
-    mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
@@ -248,18 +243,16 @@ async def test_no_verified_evidence_does_not_call_gateway(
     )
     assert events == [{"type": "chunk", "content": expected}]
     mock_gateway.stream_chat.assert_not_called()
-    mock_citation_repo.create_citations.assert_not_called()
+    mock_message_repo.persist_verified_answer.assert_not_called()
 
 
 @pytest.mark.asyncio
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
-@patch("app.services.rag_service.citation_repository")
 @patch("app.services.rag_service.gateway")
 async def test_streaming_failure_no_assistant_message(
     mock_gateway,
-    mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
@@ -286,14 +279,16 @@ async def test_streaming_failure_no_assistant_message(
     mock_gateway.stream_chat = _failing_stream
 
     request = RagRequest(query="anything", document_id=None)
-    with patch("app.services.rag_service.document_repository") as documents:
+    with patch("app.services.rag_service.document_repository") as documents, patch(
+        "app.services.rag_service.chunk_repository.get_chunks_by_ids", return_value=[]
+    ):
         documents.get_document_by_id.return_value = {"title": "Synthetic document"}
         chunks = [c async for c in svc.stream_chat(
             user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id}
         )]
 
     # The error chunk is yielded (system error message)
-    assert any("Could not generate a response." in c.get("content", "") for c in chunks), (
+    assert any("could not verify an answer" in c.get("content", "") for c in chunks), (
         "Service should yield an error indicator"
     )
     # create_message must have been called only ONCE (for the user message);
@@ -301,4 +296,5 @@ async def test_streaming_failure_no_assistant_message(
     assert mock_message_repo.create_message.call_count == 1, (
         "Assistant message must NOT be persisted when streaming fails"
     )
-    mock_citation_repo.create_citations.assert_not_called()
+    assert mock_message_repo.persist_verified_answer.call_args.kwargs["provider"] == "system"
+    assert "partial..." not in mock_message_repo.persist_verified_answer.call_args.kwargs["content"]

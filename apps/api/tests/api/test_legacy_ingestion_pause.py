@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings, settings
 from app.core.security import get_current_user
 from app.main import app
-from app.repositories import job_repository
 from app.schemas.document import DocumentListResponse
 from app.services import document_service
 
@@ -43,12 +42,10 @@ def test_pause_blocks_writes_and_keeps_owned_document_reads(owner, monkeypatch):
     monkeypatch.setattr(settings, "legacy_ingestion_enabled", False)
     sign = Mock()
     register = Mock()
-    sweep = Mock()
     list_documents = Mock(return_value=DocumentListResponse(documents=[], total=0))
     signed_download = Mock(return_value="https://fixture.invalid/existing.pdf")
     monkeypatch.setattr(document_service, "get_upload_url", sign)
     monkeypatch.setattr(document_service, "register_document", register)
-    monkeypatch.setattr(job_repository, "fail_stale_jobs", sweep)
     monkeypatch.setattr(document_service, "list_documents", list_documents)
     monkeypatch.setattr(document_service, "get_download_url", signed_download)
 
@@ -56,7 +53,7 @@ def test_pause_blocks_writes_and_keeps_owned_document_reads(owner, monkeypatch):
         for path, body in (("signed-url", UPLOAD), ("register", REGISTER)):
             response = client.post(f"/api/v1/documents/{path}", json=body)
             assert response.status_code == 503
-            assert response.json()["detail"] == "Document uploads and processing are temporarily paused."
+            assert response.json()["detail"] == "Document ingestion is temporarily unavailable."
 
         response = client.get("/api/v1/documents/")
         assert response.status_code == 200
@@ -67,19 +64,28 @@ def test_pause_blocks_writes_and_keeps_owned_document_reads(owner, monkeypatch):
 
     sign.assert_not_called()
     register.assert_not_called()
-    sweep.assert_not_called()
     assert list_documents.call_args.kwargs["user_id"] == USER_ID
     signed_download.assert_called_once_with(user_id=USER_ID, document_id=UUID(DOCUMENT_ID))
 
 
-def test_explicit_opt_in_keeps_legacy_registration_available(owner, monkeypatch):
+def test_legacy_flag_alone_cannot_enable_admission(owner, monkeypatch):
     monkeypatch.setattr(settings, "legacy_ingestion_enabled", True)
-    register = Mock(return_value={"id": DOCUMENT_ID, "status": "queued", "job_id": DOCUMENT_ID})
-    list_documents = Mock(return_value=DocumentListResponse(documents=[], total=0))
+    monkeypatch.setattr(settings, "ingestion_execution_mode", "disabled")
+    register = Mock()
     monkeypatch.setattr(document_service, "register_document", register)
-    monkeypatch.setattr(document_service, "list_documents", list_documents)
+    assert TestClient(app).post("/api/v1/documents/register", json=REGISTER).status_code == 503
+    register.assert_not_called()
 
-    client = TestClient(app)
-    assert client.get("/api/v1/documents/").json()["uploads_enabled"] is True
-    assert client.post("/api/v1/documents/register", json=REGISTER).status_code == 201
-    assert register.call_args.kwargs["user_id"] == USER_ID
+
+def test_dedicated_mode_requires_quota_and_fresh_worker(monkeypatch):
+    from app.repositories import job_repository
+    monkeypatch.setattr(settings, "ingestion_execution_mode", "dedicated_worker")
+    available = Mock(return_value=False)
+    monkeypatch.setattr(job_repository, "worker_available", available)
+    monkeypatch.setattr(settings, "quota_enabled", False)
+    assert not document_service.ingestion_available()
+    available.assert_not_called()
+    monkeypatch.setattr(settings, "quota_enabled", True)
+    assert not document_service.ingestion_available()
+    available.return_value = True
+    assert document_service.ingestion_available()

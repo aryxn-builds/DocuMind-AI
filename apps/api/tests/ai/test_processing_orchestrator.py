@@ -1,260 +1,95 @@
-"""
-Tests for ProcessingOrchestrator.
+from io import BytesIO
+from uuid import uuid4
+from unittest.mock import AsyncMock, Mock
 
-All tests call `_run_sync` directly (the synchronous pipeline).
-`run_as_background_task` is the thin wrapper that Starlette calls —
-it is tested separately for semaphore + error-propagation behaviour.
-"""
-
-import uuid
-from unittest.mock import MagicMock
-
+import pymupdf
 import pytest
+from docx import Document
+from qdrant_client import QdrantClient, models
 
-from app.ai.models import Chunk
-from app.ai.processing_orchestrator import ProcessingOrchestrator
-
-
-@pytest.fixture
-def mock_job_repo(monkeypatch):
-    mock = MagicMock()
-    mock.claim_job.return_value = {"id": str(uuid.uuid4()), "status": "processing"}
-    monkeypatch.setattr("app.ai.processing_orchestrator.job_repository", mock)
-    return mock
+from app.ai.processing_orchestrator import InvalidDocument, ProcessingOrchestrator
 
 
-@pytest.fixture
-def mock_doc_repo(monkeypatch):
-    mock = MagicMock()
-    mock.update_document_status.return_value = True
-    mock.update_document_metadata.return_value = None
-    monkeypatch.setattr("app.ai.processing_orchestrator.document_repository", mock)
-    return mock
+def pdf_file():
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_textbox(pymupdf.Rect(36, 36, 560, 720), "Page one: " + "Synthetic evidence for extraction. " * 10)
+        page = document.new_page()
+        page.insert_textbox(pymupdf.Rect(36, 36, 560, 720), "Page two: " + "Synthetic evidence confirms the label willow. " * 10)
+        return document.tobytes()
 
 
-@pytest.fixture
-def mock_chunk_repo(monkeypatch):
-    mock = MagicMock()
-    monkeypatch.setattr("app.ai.processing_orchestrator.chunk_repository", mock)
-    return mock
+def docx_file():
+    document = Document()
+    document.add_heading("Synthetic heading", 1)
+    document.add_paragraph("Synthetic evidence confirms the label willow. " * 8)
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
 
 
 @pytest.fixture
-def mock_storage(monkeypatch):
-    mock = MagicMock()
-    mock.download_document.return_value = b"fake pdf bytes"
-    monkeypatch.setattr("app.ai.processing_orchestrator.storage_service", mock)
-    return mock
+def pipeline(monkeypatch):
+    from app.ai import processing_orchestrator as module
+    worker = ProcessingOrchestrator()
+    client = QdrantClient(":memory:")
+    client.create_collection("document_chunks", vectors_config=models.VectorParams(size=768, distance=models.Distance.COSINE))
+    worker.qdrant_service.client = client
+    worker.qdrant_service._initialized = True
+    worker.vision_service.enrich = Mock(side_effect=lambda document: document)
+    worker.summarization_service.summarize_document = AsyncMock(return_value=[])
+    worker.embedding_service.embed = Mock(side_effect=lambda chunks, **_: [
+        (chunk, [1.0] + [0.0] * 767) for chunk in chunks
+    ])
+    done = Mock(return_value=True)
+    stage = Mock(return_value=True)
+    monkeypatch.setattr(module.job_repository, "finish", done)
+    monkeypatch.setattr(module.job_repository, "progress", stage)
+    try:
+        yield worker, client, done, stage, module.storage_service
+    finally:
+        client.close()
 
 
-@pytest.fixture
-def orchestrator():
-    o = ProcessingOrchestrator()
-    o.vision_service = MagicMock()
-    o.chunker = MagicMock()
-    o.embedding_service = MagicMock()
-    o.qdrant_service = MagicMock()
-    return o
+def run_fixture(data, mime, extension, pipeline, monkeypatch):
+    worker, _, _, _, storage = pipeline
+    owner, doc, attempt = (str(uuid4()) for _ in range(3))
+    key = f"{owner}/{doc}/synthetic.{extension}"
+    obj = {"id": "synthetic", "metadata": {"size": len(data), "mimetype": mime, "eTag": "test"}}
+    version = storage.object_version(obj)
+    download = Mock(return_value=data)
+    monkeypatch.setattr(storage, "get_uploaded_object", Mock(return_value=obj))
+    monkeypatch.setattr(storage, "download_document", download)
+    job = {"job_id": str(uuid4()), "attempt_id": attempt, "document_id": doc, "user_id": owner,
+           "file_type": mime, "file_path": key, "file_size_bytes": len(data), "title": "Synthetic",
+           "object_version": version}
+    worker.run(job)
+    download.assert_called_once_with(key, user_id=owner, document_id=doc)
+    return job
 
 
-def _make_chunk(doc_id: str, user_id: str) -> Chunk:
-    return Chunk(
-        chunk_id=str(uuid.uuid4()),
-        document_id=doc_id,
-        user_id=user_id,
-        chunk_index=0,
-        chunk_type="text",
-        content="Test content for embedding",
-    )
+@pytest.mark.parametrize(("make_file", "mime", "extension", "pages"), [
+    (pdf_file, "application/pdf", "pdf", 2),
+    (docx_file, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx", 1),
+])
+def test_actual_parser_and_qdrant_index_publish_one_generation(pipeline, monkeypatch, make_file, mime, extension, pages):
+    _, client, done, stage, _ = pipeline
+    job = run_fixture(make_file(), mime, extension, pipeline, monkeypatch)
+    record = done.call_args.kwargs
+    assert record["pages"] == pages
+    assert any(len(chunk["content_preview"]) > 200 for chunk in record["chunks"])
+    if pages == 2:
+        assert {row["page_number"] for row in record["chunks"]} == {1, 2}
+    points, _ = client.scroll("document_chunks", with_payload=True)
+    assert {point.id for point in points} == {row["id"] for row in record["chunks"]}
+    assert {point.payload["ingestion_generation"] for point in points} == {job["attempt_id"]}
+    assert {point.payload["user_id"] for point in points} == {job["user_id"]}
+    assert stage.call_args.args[1] == "persisting"
 
 
-def test_orchestrator_successful_processing(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage, monkeypatch
-):
-    job_id = str(uuid.uuid4())
-    doc_id = str(uuid.uuid4())
-    user_id = str(uuid.uuid4())
-
-    chunk = _make_chunk(doc_id, user_id)
-
-    mock_doc_repo.get_document_by_id.return_value = {
-        "file_path": "fake/path.pdf",
-        "file_type": "application/pdf",
-        "title": "fake.pdf",
-    }
-
-    mock_normalized_doc = MagicMock()
-    mock_normalized_doc.document_id = doc_id
-    mock_normalized_doc.user_id = user_id
-    mock_normalized_doc.page_count = 1
-    mock_normalized_doc.processing_metadata = {}
-    mock_normalized_doc.blocks = []
-
-    mock_adapter = MagicMock()
-    mock_adapter.parse.return_value = mock_normalized_doc
-    monkeypatch.setattr(
-        "app.ai.processing_orchestrator.get_adapter",
-        MagicMock(return_value=mock_adapter),
-    )
-
-    orchestrator.vision_service.enrich.return_value = mock_normalized_doc
-    orchestrator.chunker.chunk.return_value = [chunk]
-    orchestrator.embedding_service.embed.return_value = [(chunk, [0.1] * 768)]
-
-    orchestrator._run_sync(job_id, doc_id, user_id)
-
-    mock_job_repo.claim_job.assert_called_once_with(job_id)
-    mock_doc_repo.update_document_status.assert_any_call(doc_id, user_id, "processing")
-    mock_doc_repo.update_document_status.assert_any_call(doc_id, user_id, "ready")
-    mock_job_repo.complete_job.assert_called_once_with(job_id)
-    orchestrator.qdrant_service.upsert.assert_called_once()
-    mock_chunk_repo.insert_chunks.assert_called_once()
-    mock_job_repo.fail_job.assert_not_called()
-
-
-def test_orchestrator_skips_already_claimed_job(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage
-):
-    """If claim_job returns None the orchestrator must exit silently."""
-    mock_job_repo.claim_job.return_value = None
-
-    orchestrator._run_sync(str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()))
-
-    mock_doc_repo.update_document_status.assert_not_called()
-    orchestrator.chunker.chunk.assert_not_called()
-    orchestrator.embedding_service.embed.assert_not_called()
-
-
-def test_orchestrator_handles_empty_download(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage
-):
-    """Empty download bytes must result in FAILED state."""
-    doc_id = str(uuid.uuid4())
-    user_id = str(uuid.uuid4())
-
-    mock_storage.download_document.return_value = b""
-    mock_doc_repo.get_document_by_id.return_value = {
-        "file_path": "fake/path.pdf",
-        "file_type": "application/pdf",
-        "title": "fake.pdf",
-    }
-
-    orchestrator._run_sync(str(uuid.uuid4()), doc_id, user_id)
-
-    mock_job_repo.fail_job.assert_called_once()
-    mock_doc_repo.update_document_status.assert_any_call(doc_id, user_id, "failed")
-
-
-def test_orchestrator_handles_empty_chunks(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage, monkeypatch
-):
-    """Chunker returning [] must result in FAILED state."""
-    doc_id = str(uuid.uuid4())
-    user_id = str(uuid.uuid4())
-
-    mock_doc_repo.get_document_by_id.return_value = {
-        "file_path": "fake/path.pdf",
-        "file_type": "application/pdf",
-        "title": "fake.pdf",
-    }
-
-    mock_normalized_doc = MagicMock()
-    mock_normalized_doc.document_id = doc_id
-    mock_normalized_doc.user_id = user_id
-    mock_normalized_doc.page_count = 1
-    mock_normalized_doc.processing_metadata = {}
-    mock_normalized_doc.blocks = []
-
-    mock_adapter = MagicMock()
-    mock_adapter.parse.return_value = mock_normalized_doc
-    monkeypatch.setattr(
-        "app.ai.processing_orchestrator.get_adapter",
-        MagicMock(return_value=mock_adapter),
-    )
-    orchestrator.vision_service.enrich.return_value = mock_normalized_doc
-    orchestrator.chunker.chunk.return_value = []
-
-    orchestrator._run_sync(str(uuid.uuid4()), doc_id, user_id)
-
-    mock_job_repo.fail_job.assert_called_once()
-    mock_doc_repo.update_document_status.assert_any_call(doc_id, user_id, "failed")
-
-
-def test_orchestrator_handles_qdrant_failure(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage, monkeypatch
-):
-    """Qdrant upsert failure must result in FAILED state."""
-    doc_id = str(uuid.uuid4())
-    user_id = str(uuid.uuid4())
-
-    chunk = _make_chunk(doc_id, user_id)
-
-    mock_doc_repo.get_document_by_id.return_value = {
-        "file_path": "fake/path.pdf",
-        "file_type": "application/pdf",
-        "title": "fake.pdf",
-    }
-
-    mock_normalized_doc = MagicMock()
-    mock_normalized_doc.document_id = doc_id
-    mock_normalized_doc.user_id = user_id
-    mock_normalized_doc.page_count = 1
-    mock_normalized_doc.processing_metadata = {}
-    mock_normalized_doc.blocks = []
-
-    mock_adapter = MagicMock()
-    mock_adapter.parse.return_value = mock_normalized_doc
-    monkeypatch.setattr(
-        "app.ai.processing_orchestrator.get_adapter",
-        MagicMock(return_value=mock_adapter),
-    )
-    orchestrator.vision_service.enrich.return_value = mock_normalized_doc
-    orchestrator.chunker.chunk.return_value = [chunk]
-    orchestrator.embedding_service.embed.return_value = [(chunk, [0.1] * 768)]
-    orchestrator.qdrant_service.upsert.side_effect = Exception("Qdrant connection refused")
-
-    orchestrator._run_sync(str(uuid.uuid4()), doc_id, user_id)
-
-    mock_job_repo.fail_job.assert_called_once()
-    mock_doc_repo.update_document_status.assert_any_call(doc_id, user_id, "failed")
-    mock_job_repo.complete_job.assert_not_called()
-
-
-def test_run_as_background_task_calls_run_sync(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage, monkeypatch
-):
-    """run_as_background_task must call _run_sync and release the semaphore."""
-    job_id = str(uuid.uuid4())
-    doc_id = str(uuid.uuid4())
-    user_id = str(uuid.uuid4())
-
-    called = []
-
-    def fake_run_sync(jid, did, uid):
-        called.append((jid, did, uid))
-
-    monkeypatch.setattr(orchestrator, "_run_sync", fake_run_sync)
-
-    orchestrator.run_as_background_task(job_id, doc_id, user_id)
-
-    assert called == [(job_id, doc_id, user_id)]
-
-
-def test_run_as_background_task_still_releases_semaphore_on_exception(
-    orchestrator, mock_job_repo, mock_doc_repo, mock_chunk_repo, mock_storage, monkeypatch
-):
-    """Even if _run_sync raises, the threading.Semaphore must be released."""
-    import app.ai.processing_orchestrator as orch_module
-
-    initial_value = orch_module._thread_semaphore._value  # type: ignore[attr-defined]
-
-    def exploding_run_sync(jid, did, uid):
-        raise RuntimeError("Simulated crash")
-
-    monkeypatch.setattr(orchestrator, "_run_sync", exploding_run_sync)
-
-    # Should not raise externally — the wrapper catches it.
-    orchestrator.run_as_background_task("j", "d", "u")
-
-    # Semaphore must be back to its original value.
-    assert orch_module._thread_semaphore._value == initial_value  # type: ignore[attr-defined]
+def test_corrupt_file_never_publishes(pipeline, monkeypatch):
+    _, client, done, _, _ = pipeline
+    with pytest.raises(InvalidDocument):
+        run_fixture(b"invalid PDF fixture", "application/pdf", "pdf", pipeline, monkeypatch)
+    done.assert_not_called()
+    assert client.count("document_chunks", exact=True).count == 0

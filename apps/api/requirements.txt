@@ -3,7 +3,9 @@ uvicorn[standard]>=0.32.0
 python-dotenv>=1.0.0
 pydantic>=2.10.0
 pydantic-settings>=2.7.0
-PyJWT[crypto]>=2.9.0
+PyJWT[crypto]>=2.15.0,<3
+# Keep the TLS trust bundle above the affected advisory range.
+certifi>=2026.10.18
 supabase>=2.11.0
 # PDF parsing — lightweight C extension, no ML models, ~30-50 MB RSS
 pymupdf>=1.24.0
@@ -13,6 +15,6 @@ python-docx>=1.1.0
 google-genai>=0.1.0
 numpy>=1.26.0
 qdrant-client>=1.9.0
-Pillow>=10.0.0
+Pillow>=13.0.0,<14
 langfuse>=2.0.0
 groq>=0.4.0

@@ -271,7 +271,8 @@ def test_duplicate_conversations_full_fetch_returns_correct_messages(
 # ---------------------------------------------------------------------------
 
 @patch("app.api.v1.endpoints.chat.conversation_repository")
-def test_new_document_first_message_creates_conversation(mock_convo):
+@patch("app.api.v1.endpoints.chat.document_repository")
+def test_new_document_first_message_creates_conversation(mock_documents, mock_convo):
     """
     When no conversation exists for a document, ChatPanel shows the user an
     empty panel. On first submit it calls POST /conversations (lazy creation).
@@ -280,6 +281,7 @@ def test_new_document_first_message_creates_conversation(mock_convo):
     _override_user()
     doc_id = str(uuid.uuid4())
     new_convo_id = str(uuid.uuid4())
+    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "completed"}
     new_convo = _make_convo(convo_id=new_convo_id, doc_id=doc_id)
 
     # Idempotency check inside create_conversation sees no existing convo
@@ -303,7 +305,8 @@ def test_new_document_first_message_creates_conversation(mock_convo):
 # ---------------------------------------------------------------------------
 
 @patch("app.api.v1.endpoints.chat.conversation_repository")
-def test_create_conversation_returns_existing_when_duplicate_requested(mock_convo):
+@patch("app.api.v1.endpoints.chat.document_repository")
+def test_create_conversation_returns_existing_when_duplicate_requested(mock_documents, mock_convo):
     """
     The backend's create_conversation performs an idempotency check:
     if a conversation already exists for (user_id, document_id), the existing
@@ -315,6 +318,7 @@ def test_create_conversation_returns_existing_when_duplicate_requested(mock_conv
     _override_user()
     doc_id = str(uuid.uuid4())
     existing_convo_id = str(uuid.uuid4())
+    mock_documents.get_document_by_id.return_value = {"id": doc_id, "status": "completed"}
     existing_convo = _make_convo(convo_id=existing_convo_id, doc_id=doc_id)
 
     # Idempotency: first call finds existing conversation

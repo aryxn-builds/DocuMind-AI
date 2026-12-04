@@ -81,7 +81,7 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
     )
 
     try:
-        signed_url, expires_at = storage_service.generate_signed_upload_url(file_path)
+        signed_url, expires_at = storage_service.generate_signed_upload_url(file_path, user_id=user_id, document_id=document_id)
     except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -113,6 +113,13 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
         expires_at=expires_at,
     )
 
+def require_available_document_path(doc: dict, user_id: str, document_id: uuid.UUID) -> str:
+    try:
+        return storage_service.require_owned_document_path(doc, user_id=user_id, document_id=document_id)
+    except storage_service.InvalidStoragePath:
+        raise HTTPException(status_code=404, detail="Document unavailable.") from None
+
+
 def get_download_url(user_id: str, document_id: uuid.UUID) -> str:
     """
     Retrieves a short-lived download URL for viewing a document.
@@ -125,10 +132,12 @@ def get_download_url(user_id: str, document_id: uuid.UUID) -> str:
             detail="Document not found.",
         )
     
+    path = require_available_document_path(doc, user_id, document_id)
     try:
-        url = storage_service.generate_signed_download_url(doc["file_path"], expires_in_seconds=3600)
-        return url
-    except Exception as exc:
+        if not storage_service.object_exists(path, user_id=user_id, document_id=document_id):
+            raise HTTPException(status_code=404, detail="Document unavailable.")
+        return storage_service.generate_signed_download_url(path, user_id=user_id, document_id=document_id)
+    except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate download URL."
@@ -182,15 +191,15 @@ def register_document(
             detail=f"Document is not pending (status: {doc['status']}).",
         )
 
-    # Validate that the file path matches
-    if doc["file_path"] != request.file_path:
+    path = require_available_document_path(doc, user_id, request.document_id)
+    if path != request.file_path:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File path mismatch.",
         )
 
     # Check if the object actually exists in Supabase Storage
-    if not storage_service.object_exists(request.file_path):
+    if not storage_service.object_exists(path, user_id=user_id, document_id=request.document_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="File not found in storage. The upload may not have completed.",
@@ -303,7 +312,8 @@ def delete_document(user_id: str, document_id: uuid.UUID) -> None:
 
     # Delete from storage first
     # If storage deletion fails, we don't delete the DB record to avoid orphaned files.
-    if not storage_service.delete_object(doc["file_path"]):
+    path = require_available_document_path(doc, user_id, document_id)
+    if not storage_service.delete_object(path, user_id=user_id, document_id=document_id):
         # It's possible the object was already deleted, but storage_service handles that gracefully.
         # If it returns False, it's a real failure.
         raise HTTPException(

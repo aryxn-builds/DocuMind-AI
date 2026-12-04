@@ -17,6 +17,8 @@ using backend-supplied user_id and document_id — never from user input.
 from __future__ import annotations
 
 import logging
+import re
+from uuid import UUID
 from datetime import UTC, datetime, timedelta
 
 from supabase import Client, create_client
@@ -29,6 +31,36 @@ logger = logging.getLogger(__name__)
 SIGNED_URL_TTL_SECONDS: int = 600
 
 STORAGE_BUCKET: str = "documents"
+
+
+class InvalidStoragePath(ValueError):
+    """An object key could not be authorized for the given document."""
+
+
+def require_document_path(file_path: object, *, user_id: str, document_id: str | UUID) -> str:
+    """Accept only the exact canonical key in the private documents bucket."""
+    try:
+        owner = str(UUID(str(user_id)))
+        document = str(UUID(str(document_id)))
+    except ValueError:
+        raise InvalidStoragePath("Document unavailable.") from None
+
+    if isinstance(file_path, str):
+        prefix = f"{owner}/{document}/"
+        filename = file_path.removeprefix(prefix)
+        if (file_path.startswith(prefix)
+                and re.fullmatch(r"[A-Za-z0-9_.-]+", filename)
+                and filename not in {".", ".."}):
+            return file_path
+    logger.warning("storage.document_path_rejected")
+    raise InvalidStoragePath("Document unavailable.")
+
+
+def require_owned_document_path(document: dict, *, user_id: str, document_id: str | UUID) -> str:
+    if str(document.get("user_id")) != str(user_id) or str(document.get("id")) != str(document_id):
+        logger.warning("storage.document_identity_rejected")
+        raise InvalidStoragePath("Document unavailable.")
+    return require_document_path(document.get("file_path"), user_id=user_id, document_id=document_id)
 
 
 def _get_admin_client() -> Client:
@@ -51,7 +83,7 @@ def build_storage_path(user_id: str, document_id: str, sanitized_filename: str) 
     return f"{user_id}/{document_id}/{sanitized_filename}"
 
 
-def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
+def generate_signed_upload_url(file_path: str, *, user_id: str, document_id: str | UUID) -> tuple[str, datetime]:
     """
     Creates a signed upload URL for the given storage path.
 
@@ -64,6 +96,7 @@ def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
     Raises:
         RuntimeError: if Supabase Storage fails to generate the URL.
     """
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
     client = _get_admin_client()
 
     try:
@@ -72,10 +105,7 @@ def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
         # Supabase Python SDK returns a dict with 'signedURL' key.
         signed_url = response.get("signed_url") or response.get("signedURL") or response.get("signedUrl")
         if not signed_url:
-            raise RuntimeError(
-                f"Supabase Storage returned no signed URL for path: {file_path}. "
-                f"Response: {response}"
-            )
+            raise RuntimeError("Storage did not return a signed URL.")
 
         expires_at = datetime.now(UTC) + timedelta(seconds=SIGNED_URL_TTL_SECONDS)
         return signed_url, expires_at
@@ -83,12 +113,12 @@ def generate_signed_upload_url(file_path: str) -> tuple[str, datetime]:
     except Exception as exc:
         logger.error(
             "storage.signed_url_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
-        raise RuntimeError(f"Failed to generate signed upload URL: {exc}") from exc
+        raise RuntimeError("Failed to generate signed upload URL.") from None
 
 
-def generate_signed_download_url(file_path: str, expires_in_seconds: int = 3600) -> str:
+def generate_signed_download_url(file_path: str, expires_in_seconds: int = 3600, *, user_id: str, document_id: str | UUID) -> str:
     """
     Creates a signed download URL for the given storage path.
 
@@ -100,6 +130,7 @@ def generate_signed_download_url(file_path: str, expires_in_seconds: int = 3600)
     Raises:
         RuntimeError: if Supabase Storage fails to generate the URL.
     """
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
     client = _get_admin_client()
 
     try:
@@ -107,22 +138,19 @@ def generate_signed_download_url(file_path: str, expires_in_seconds: int = 3600)
 
         signed_url = response.get("signed_url") or response.get("signedURL") or response.get("signedUrl")
         if not signed_url:
-            raise RuntimeError(
-                f"Supabase Storage returned no signed download URL for path: {file_path}. "
-                f"Response: {response}"
-            )
+            raise RuntimeError("Storage did not return a signed URL.")
 
         return signed_url
 
     except Exception as exc:
         logger.error(
             "storage.signed_download_url_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
-        raise RuntimeError(f"Failed to generate signed download URL: {exc}") from exc
+        raise RuntimeError("Failed to generate signed download URL.") from None
 
 
-def object_exists(file_path: str) -> bool:
+def object_exists(file_path: str, *, user_id: str, document_id: str | UUID) -> bool:
     """
     Checks whether a Storage object exists at the given path.
 
@@ -132,6 +160,7 @@ def object_exists(file_path: str) -> bool:
     Returns:
         True if the object exists, False otherwise.
     """
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
     client = _get_admin_client()
 
     try:
@@ -156,12 +185,12 @@ def object_exists(file_path: str) -> bool:
     except Exception as exc:
         logger.error(
             "storage.object_exists_check_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
         return False
 
 
-def delete_object(file_path: str) -> bool:
+def delete_object(file_path: str, *, user_id: str, document_id: str | UUID) -> bool:
     """
     Deletes a Storage object at the given path.
 
@@ -174,25 +203,25 @@ def delete_object(file_path: str) -> bool:
         True if deletion succeeded or the object did not exist.
         False if deletion failed (caller should log and surface the error).
     """
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
     client = _get_admin_client()
 
     try:
         client.storage.from_(STORAGE_BUCKET).remove([file_path])
         logger.info(
             "storage.object_deleted",
-            extra={"file_path": file_path},
         )
         return True
 
     except Exception as exc:
         logger.error(
             "storage.object_delete_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
         return False
 
 
-def download_document(file_path: str) -> bytes:
+def download_document(file_path: str, *, user_id: str, document_id: str | UUID) -> bytes:
     """
     Downloads a document from Supabase Storage.
     
@@ -202,6 +231,7 @@ def download_document(file_path: str) -> bytes:
     Raises:
         RuntimeError: if the download fails.
     """
+    file_path = require_document_path(file_path, user_id=user_id, document_id=document_id)
     client = _get_admin_client()
     try:
         response = client.storage.from_(STORAGE_BUCKET).download(file_path)
@@ -211,6 +241,6 @@ def download_document(file_path: str) -> bytes:
     except Exception as exc:
         logger.error(
             "storage.download_failed",
-            extra={"file_path": file_path, "error": str(exc)},
+            extra={"error_type": type(exc).__name__},
         )
-        raise RuntimeError(f"Failed to download document: {exc}") from exc
+        raise RuntimeError("Failed to download document.") from None

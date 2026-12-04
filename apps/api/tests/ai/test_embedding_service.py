@@ -1,4 +1,5 @@
 import uuid
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,20 @@ def test_embedding_model_name_is_correct():
     assert GEMINI_EMBEDDING_MODEL == "gemini-embedding-2"
     assert "text-embedding-004" not in GEMINI_EMBEDDING_MODEL
     assert "gemini-embedding-001" not in GEMINI_EMBEDDING_MODEL
+
+
+@pytest.fixture
+def embedding_client(monkeypatch):
+    def embed_content(*, model, contents, config):
+        assert model == GEMINI_EMBEDDING_MODEL
+        assert config.output_dimensionality == 768
+        assert all(len(content.parts) == 1 for content in contents)
+        return SimpleNamespace(
+            embeddings=[SimpleNamespace(values=[0.1] * 768) for _ in contents]
+        )
+
+    client = SimpleNamespace(models=SimpleNamespace(embed_content=embed_content))
+    monkeypatch.setattr(EmbeddingService, "_get_client", lambda self: client)
 
 
 def _make_chunk(content: str, index: int = 0) -> Chunk:
@@ -26,7 +41,7 @@ def _make_chunk(content: str, index: int = 0) -> Chunk:
 
 
 @pytest.mark.asyncio
-async def test_single_text_produces_single_embedding():
+async def test_single_text_produces_single_embedding(embedding_client):
     """1 text → 1 embedding → 768 dimensions."""
     service = EmbeddingService()
     chunk = _make_chunk("Single text embedding test.")
@@ -41,7 +56,7 @@ async def test_single_text_produces_single_embedding():
 
 
 @pytest.mark.asyncio
-async def test_five_texts_produce_five_embeddings():
+async def test_five_texts_produce_five_embeddings(embedding_client):
     """5 texts → 5 embeddings → each 768 dimensions.
 
     This is the exact scenario that was broken when contents was
@@ -64,7 +79,7 @@ async def test_five_texts_produce_five_embeddings():
 
 
 @pytest.mark.asyncio
-async def test_query_embedding_768():
+async def test_query_embedding_768(embedding_client):
     """Query embedding → 768 dimensions."""
     service = EmbeddingService()
     vector = service.embed_query("What is machine learning?")

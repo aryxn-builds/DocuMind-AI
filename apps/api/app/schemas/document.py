@@ -145,6 +145,7 @@ class DocumentListResponse(BaseModel):
     documents: list[DocumentResponse]
     next_cursor: str | None = None
     total: int
+    uploads_enabled: bool = False
 
 
 # ===========================================================================

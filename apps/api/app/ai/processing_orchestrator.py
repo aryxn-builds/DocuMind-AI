@@ -141,6 +141,11 @@ class ProcessingOrchestrator:
             )
 
         try:
+            doc = document_repository.get_document_by_id(document_id, user_id)
+            if not doc:
+                raise ValueError("Document unavailable.")
+            file_path = storage_service.require_owned_document_path(doc, user_id=user_id, document_id=document_id)
+
             # Idempotent cleanup: remove any vectors/chunks from a prior failed attempt.
             logger.info(f"[PROCESSING] cleanup_started document_id={document_id}")
             t_cleanup_start = time.perf_counter()
@@ -156,11 +161,6 @@ class ProcessingOrchestrator:
             t_cleanup_ms = int((time.perf_counter() - t_cleanup_start) * 1000)
             logger.info(f"[PROCESSING] cleanup_completed document_id={document_id} [PERF] cleanup_ms={t_cleanup_ms}")
 
-            doc = document_repository.get_document_by_id(document_id, user_id)
-            if not doc:
-                raise ValueError(f"Document {document_id} not found in database.")
-
-            file_path = doc["file_path"]
             mime_type = doc["file_type"]
             title = doc["title"]
 
@@ -169,13 +169,13 @@ class ProcessingOrchestrator:
             # ------------------------------------------------------------------
             job_repository.update_job_progress(job_id, 0.05, "downloading")
             logger.info(
-                f"[PROCESSING] download_started document_id={document_id} path={file_path}"
+                "[PROCESSING] download_started"
             )
             t_download_start = time.perf_counter()
-            file_bytes = storage_service.download_document(file_path)
+            file_bytes = storage_service.download_document(file_path, user_id=user_id, document_id=document_id)
             if not file_bytes:
                 raise RuntimeError(
-                    f"Empty or missing file at path '{file_path}'. "
+                    "Empty or missing file. "
                     "Storage upload may not have completed."
                 )
             

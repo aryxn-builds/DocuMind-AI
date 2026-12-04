@@ -6,8 +6,7 @@ Vector: single unnamed dense vector, 768 dimensions, COSINE distance
 Model: gemini-embedding-2
 
 On initialization the service validates that the existing collection
-matches the required schema.  If it does not (wrong dimension, named
-vectors, etc.), the collection is deleted and cleanly recreated.
+matches the required schema. An incompatible collection is preserved.
 
 Payload indexes are created for user_id and document_id because these
 fields are used in every filter (multi-tenant isolation + per-document
@@ -85,77 +84,26 @@ class QdrantService:
     # ------------------------------------------------------------------
 
     def _ensure_collection(self):
-        """Ensure collection exists with correct unnamed-vector schema.
-
-        Detects and handles:
-        - Collection does not exist → create it.
-        - Collection exists with wrong dimension → delete + recreate.
-        - Collection exists with named vectors → delete + recreate.
-        - Collection exists and is correct → validate indexes.
-        """
+        """Validate the existing collection and only provision it during ingestion."""
         if not self.client:
             return
 
         if not self.client.collection_exists(self.COLLECTION_NAME):
-            logger.info(
-                f"[QDRANT] collection_not_found "
-                f"collection={self.COLLECTION_NAME}"
-            )
+            if not settings.legacy_ingestion_enabled:
+                raise RuntimeError("Qdrant collection is unavailable while ingestion is paused.")
             self._create_collection()
             return
 
-        # Collection exists — inspect its schema.
         info = self.client.get_collection(self.COLLECTION_NAME)
-        vectors_config = info.config.params.vectors
+        vectors = info.config.params.vectors
+        if (
+            not isinstance(vectors, qmodels.VectorParams)
+            or vectors.size != self.VECTOR_SIZE
+            or vectors.distance != qmodels.Distance.COSINE
+        ):
+            raise RuntimeError("Incompatible Qdrant collection schema.")
 
-        logger.info(
-            f"[QDRANT] checking collection={self.COLLECTION_NAME} "
-            f"existing_schema_type={type(vectors_config).__name__}"
-        )
-
-        # Determine whether schema is correct.
-        needs_recreate = False
-        reason = ""
-
-        if isinstance(vectors_config, qmodels.VectorParams):
-            # Single unnamed vector — this is what we want.
-            actual_dim = vectors_config.size
-            logger.info(
-                f"[QDRANT] expected_dimension={self.VECTOR_SIZE} "
-                f"actual_dimension={actual_dim}"
-            )
-            if actual_dim != self.VECTOR_SIZE:
-                needs_recreate = True
-                reason = (
-                    f"dimension_mismatch "
-                    f"expected={self.VECTOR_SIZE} "
-                    f"actual={actual_dim}"
-                )
-        elif isinstance(vectors_config, dict):
-            # Named vectors — we need unnamed.  Always recreate.
-            needs_recreate = True
-            reason = (
-                f"named_vectors_detected "
-                f"keys={list(vectors_config.keys())}"
-            )
-        else:
-            # Unknown config type — recreate to be safe.
-            needs_recreate = True
-            reason = (
-                f"unknown_config_type={type(vectors_config).__name__}"
-            )
-
-        if needs_recreate:
-            logger.warning(
-                f"[QDRANT] schema_mismatch_detected "
-                f"reason={reason} — recreating collection"
-            )
-            self.client.delete_collection(self.COLLECTION_NAME)
-            self._create_collection()
-        else:
-            logger.info("[QDRANT] dimension_validation=passed")
-            # Ensure payload indexes exist even for pre-existing
-            # collections (idempotent operation).
+        if settings.legacy_ingestion_enabled:
             self._ensure_payload_indexes()
 
     def _create_collection(self):

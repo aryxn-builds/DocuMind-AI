@@ -8,8 +8,7 @@ Verifies the security and behavioral properties required by Phase 9:
   2. Conversation ownership: stream_chat raises ValueError for a conversation
      that does not belong to the authenticated user.
   3. Groq 4xx errors are NOT retried / forwarded to Gemini.
-  4. Grounded answering: when retrieval returns empty results the system
-     prompt instructs the LLM to state it could not find the information.
+  4. Grounded answering: empty or unavailable evidence never reaches the LLM.
   5. Partial-failure: a streaming exception does NOT persist an assistant
      message with the error text in it.
 """
@@ -24,6 +23,7 @@ import pytest
 
 from app.schemas.chat import RagRequest
 from app.services.rag_service import RagService
+from app.services.retrieval_service import EvidenceUnavailable
 
 
 # ---------------------------------------------------------------------------
@@ -63,9 +63,11 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.citation_repository")
+@patch("app.services.rag_service.document_repository")
 @patch("app.services.rag_service.gateway")
 async def test_citation_injection_rejected(
     mock_gateway,
+    mock_documents,
     mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
@@ -79,6 +81,8 @@ async def test_citation_injection_rejected(
     """
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
+    document_id = uuid.uuid4()
+    mock_documents.get_document_by_id.return_value = {"id": str(document_id), "title": "Synthetic source"}
     real_chunk_id = uuid.uuid4()
     fake_chunk_id = uuid.uuid4()  # attacker / hallucinated chunk
 
@@ -86,10 +90,9 @@ async def test_citation_injection_rejected(
     mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response(
-        [_make_search_result(real_chunk_id, uuid.uuid4())]
+        [_make_search_result(real_chunk_id, document_id)]
     )
-    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(uuid.uuid4())}]
-    mock_chunk_repo.get_document_summary.return_value = None
+    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(document_id)}]
 
     # LLM response cites the REAL chunk (1) AND an invented chunk (2)
     llm_response = (
@@ -102,8 +105,8 @@ async def test_citation_injection_rejected(
 
     mock_gateway.stream_chat = _mock_stream
 
-    request = RagRequest(query="test", document_id=uuid.uuid4())
-    chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
+    request = RagRequest(query="test", document_id=document_id)
+    chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id})]
 
     # Check chunks and citations
     text_chunks = [c["content"] for c in chunks if c.get("type") == "chunk"]
@@ -181,6 +184,7 @@ async def test_groq_4xx_no_gemini_fallback():
     for status_code in _GROQ_NO_RETRY_STATUS:
         gw = AIGateway()
         gw.gemini_api_key = "fake-gemini-key"  # Gemini is available
+        gw.groq_api_key = "fake-groq-key"
         gw.groq_client = MagicMock()  # groq client exists so primary path is attempted
 
         # GroqAPIStatusError requires a Request to be bound to the Response.
@@ -210,56 +214,43 @@ async def test_groq_4xx_no_gemini_fallback():
 # ---------------------------------------------------------------------------
 # 4. Grounded answering — empty retrieval results -> no-information prompt
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("dependency_failure", [False, True])
 @pytest.mark.asyncio
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.citation_repository")
 @patch("app.services.rag_service.gateway")
-async def test_empty_retrieval_context_prompt(
+async def test_no_verified_evidence_does_not_call_gateway(
     mock_gateway,
     mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
     svc: RagService,
+    dependency_failure,
 ):
-    """
-    When Qdrant returns no results the system prompt must include the
-    'No relevant documents found' sentinel so the LLM is grounded to refuse.
-    """
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
-    mock_convo_repo.get_conversation_by_id.return_value = {"id": str(conversation_id)}
     mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
-    mock_message_repo.list_messages_for_conversation.return_value = []
-    mock_retrieval.search.return_value = _make_search_response([])  # empty
+    mock_retrieval.search.return_value = _make_search_response([])
+    if dependency_failure:
+        mock_retrieval.search.side_effect = EvidenceUnavailable("private dependency detail")
 
-    captured_messages: list = []
+    request = RagRequest(query="What can you verify?")
+    events = [event async for event in svc.stream_chat(
+        user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id}
+    )]
 
-    async def _capture_stream(messages):
-        captured_messages.extend(messages)
-        yield {"content": "I could not find this information.", "model": "m", "provider": "p"}
-
-    mock_gateway.stream_chat = _capture_stream
-
-    request = RagRequest(query="What is the secret?", document_id=None)
-    _ = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
-
-    # The system message (first message) must contain the no-results sentinel
-    system_content = captured_messages[0]["content"]
-    assert "No relevant documents found" in system_content, (
-        "System prompt must include no-results message when retrieval is empty"
+    expected = (
+        "Verified document evidence is temporarily unavailable." if dependency_failure
+        else "I couldn't find verified evidence in the provided documents."
     )
-    # And must instruct the LLM not to fabricate answers
-    assert "Only answer based on the provided context" in system_content, (
-        "System prompt must include grounding rule"
-    )
+    assert events == [{"type": "chunk", "content": expected}]
+    mock_gateway.stream_chat.assert_not_called()
+    mock_citation_repo.create_citations.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# 5. Streaming failure — no assistant message persisted on error
-# ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
@@ -286,7 +277,7 @@ async def test_streaming_failure_no_assistant_message(
     # second time for the assistant message that would be the bug.
     mock_message_repo.create_message.return_value = {"id": msg_id}
     mock_message_repo.list_messages_for_conversation.return_value = []
-    mock_retrieval.search.return_value = _make_search_response([])
+    mock_retrieval.search.return_value = _make_search_response([_make_search_result(uuid.uuid4(), uuid.uuid4())])
 
     async def _failing_stream(messages):
         yield {"content": "partial...", "model": "m", "provider": "p"}
@@ -295,10 +286,14 @@ async def test_streaming_failure_no_assistant_message(
     mock_gateway.stream_chat = _failing_stream
 
     request = RagRequest(query="anything", document_id=None)
-    chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
+    with patch("app.services.rag_service.document_repository") as documents:
+        documents.get_document_by_id.return_value = {"title": "Synthetic document"}
+        chunks = [c async for c in svc.stream_chat(
+            user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id}
+        )]
 
     # The error chunk is yielded (system error message)
-    assert any("[System Error:" in c.get("content", "") for c in chunks), (
+    assert any("Could not generate a response." in c.get("content", "") for c in chunks), (
         "Service should yield an error indicator"
     )
     # create_message must have been called only ONCE (for the user message);

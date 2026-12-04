@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     app_name: str = "DocuMind AI"
     app_version: str = "0.1.0"
     debug: bool = False
+    legacy_ingestion_enabled: bool = False
 
     # --------------------------------------------------
     # CORS

@@ -7,6 +7,7 @@ import { ChatPanel } from './ChatPanel'
 import { DocumentViewer } from './DocumentViewer'
 import { ArrowLeft, FileText } from 'lucide-react'
 import Link from 'next/link'
+import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
 
 // Imported type shared with ChatHistorySidebar
 export type Conversation = {
@@ -37,6 +38,46 @@ export function DocumentWorkspaceClient({
     initialConversationId
   )
   const [sidebarRefreshTrigger, setSidebarRefreshTrigger] = useState(0)
+
+  const [metadata, setMetadata] = useState<{ token: string; pageCount: number | null }>()
+  const [navigation, setNavigation] = useState<{ token: string; page: number; revision: number }>()
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false)
+  const pageCount = metadata?.token === accessToken ? metadata.pageCount : null
+  const destination = navigation?.token === accessToken && pageCount !== null && navigation.page <= pageCount
+    ? navigation
+    : undefined
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const api = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+    async function loadPageCount() {
+      try {
+        const response = await fetch(`${api}/api/v1/documents/${documentId}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: controller.signal,
+        })
+        const data = response.ok ? await response.json() : null
+        if (!controller.signal.aborted) {
+          setMetadata({
+            token: accessToken,
+            pageCount: data?.file_type === 'application/pdf' ? physicalPage(data.page_count) : null,
+          })
+        }
+      } catch {
+        if (!controller.signal.aborted) setMetadata({ token: accessToken, pageCount: null })
+      }
+    }
+    void loadPageCount()
+    return () => controller.abort()
+  }, [documentId, accessToken])
+
+  function handleCitationSelected(citation: Citation) {
+    const page = citationPage(citation, documentId, pageCount)
+    if (page === null) return
+    setNavigation(previous => ({ token: accessToken, page, revision: (previous?.revision ?? 0) + 1 }))
+    setMobilePreviewOpen(true)
+  }
+
 
   // Keep URL in sync whenever the active conversation changes.
   // This ensures the browser URL always reflects the current conversation so
@@ -145,8 +186,13 @@ export function DocumentWorkspaceClient({
         />
 
         {/* Document Viewer Side */}
-        <div className="hidden lg:flex flex-1 flex-col bg-zinc-50/50 dark:bg-zinc-950/50 border-r border-zinc-200 dark:border-zinc-800 relative">
-          <DocumentViewer documentId={documentId} accessToken={accessToken} />
+        <div className={`${mobilePreviewOpen && destination ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
+          <button type="button" className="self-end px-4 py-2 text-sm lg:hidden" onClick={() => setMobilePreviewOpen(false)}>
+            Back to chat
+          </button>
+          <div className="relative flex-1">
+            <DocumentViewer documentId={documentId} accessToken={accessToken} navigation={destination} />
+          </div>
         </div>
 
         {/* AI Chat Side */}
@@ -157,6 +203,8 @@ export function DocumentWorkspaceClient({
             activeConversationId={activeConversationId}
             onConversationCreated={handleConversationCreated}
             onMessageSent={handleMessageSent}
+            onCitationSelected={handleCitationSelected}
+            pageCount={pageCount}
           />
         </div>
       </div>

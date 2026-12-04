@@ -33,7 +33,10 @@ jobs:
           docker run --rm --network none "$IMAGE" sh -ec '
             if dpkg-query -W -f "\${db:Status-Status}" libxml2 2>/dev/null | grep -Fx installed; then exit 1; fi
             if command -v infocmp || command -v mount; then exit 1; fi
-          '
+            if test -x /usr/lib/systemd/systemd-homed || command -v systemd-homed; then exit 1; fi
+            if perl -MArchive::Tar -e "1" 2>/dev/null; then exit 1; fi
+            echo "libxml2, infocmp, mount, systemd-homed and Archive::Tar are absent"
+          ' | tee "$RUNNER_TEMP/evidence/runtime.txt"
           docker run --rm -i --network none "$IMAGE" python - <<'PY'
           from io import BytesIO
           from docx import Document
@@ -64,8 +67,10 @@ jobs:
           USER 10001:10001
           EOF
           docker run --rm --network none -e DEBUG=false \
-            --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests/api/test_conversation_hotfix.py,target=/tmp/test_conversation_hotfix.py,readonly" \
-            documind-auth:test python -m pytest -q -p no:cacheprovider /tmp/test_conversation_hotfix.py \
+            --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests/api,target=/tmp/documind-api-tests,readonly" \
+            documind-auth:test python -m pytest -q -p no:cacheprovider \
+              /tmp/documind-api-tests/test_conversation_hotfix.py \
+              /tmp/documind-api-tests/test_legacy_ingestion_pause.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
       - name: Scan the exact image without publishing it
         if: always() && !cancelled() && steps.regressions.outcome != 'skipped'

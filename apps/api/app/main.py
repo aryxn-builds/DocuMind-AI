@@ -37,22 +37,16 @@ async def _orphan_recovery_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # --- Startup ---
-    # 1. Clean up any jobs that were in-flight when the process last crashed.
-    try:
-        count = job_repository.fail_stale_jobs("Process restarted — job was orphaned.")
-        if count > 0:
-            logger.warning(
-                f"[STARTUP] Marked {count} stale job(s) as failed during startup."
-            )
-        else:
-            logger.info("[STARTUP] No stale jobs found.")
-    except Exception as e:
-        logger.error(f"[STARTUP] Failed to run stale job sweep: {e}")
-
-    # 2. Start the periodic orphan recovery background loop.
-    recovery_task = asyncio.create_task(_orphan_recovery_loop())
-    logger.info("[STARTUP] Orphan recovery loop started.")
+    recovery_task = None
+    if settings.legacy_ingestion_enabled:
+        try:
+            count = job_repository.fail_stale_jobs("Process restarted — job was orphaned.")
+            if count:
+                logger.warning("[STARTUP] Marked %s stale job(s) as failed.", count)
+        except Exception as e:
+            logger.error("[STARTUP] Stale job sweep failed: %s", type(e).__name__)
+        recovery_task = asyncio.create_task(_orphan_recovery_loop())
+        logger.info("[STARTUP] Orphan recovery loop started.")
 
     # 3. Model availability diagnostics
     if settings.groq_api_key:
@@ -91,15 +85,16 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"[STARTUP] Failed to verify Groq model availability: {e}")
 
-    yield
-
-    # --- Shutdown ---
-    recovery_task.cancel()
     try:
-        await recovery_task
-    except asyncio.CancelledError:
-        pass
-    logger.info("[SHUTDOWN] Orphan recovery loop stopped.")
+        yield
+    finally:
+        if recovery_task is not None:
+            recovery_task.cancel()
+            try:
+                await recovery_task
+            except asyncio.CancelledError:
+                pass
+            logger.info("[SHUTDOWN] Orphan recovery loop stopped.")
 
 
 app = FastAPI(

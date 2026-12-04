@@ -4,8 +4,9 @@ DocuMind AI — Documents Endpoints.
 
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
+from app.core.config import settings
 from app.core.security import get_current_user
 from app.repositories import document_repository, job_repository
 from app.schemas.document import (
@@ -20,6 +21,14 @@ from app.schemas.document import (
 from app.services import document_service
 
 router = APIRouter()
+
+
+def require_legacy_ingestion() -> None:
+    if not settings.legacy_ingestion_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document uploads and processing are temporarily paused.",
+        )
 
 
 @router.get(
@@ -56,7 +65,6 @@ def get_document_debug_status(
     """
     doc = document_repository.get_document_by_id(document_id, user_id)
     if not doc:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Document not found.")
 
     job = job_repository.get_job_by_document(document_id, user_id)
@@ -93,6 +101,7 @@ def get_signed_url(
     The response includes the `file_path` you must use when uploading, as well as the
     `document_id` to use during the registration step.
     """
+    require_legacy_ingestion()
     return document_service.get_upload_url(user_id=user_id, request=request)
 
 
@@ -117,6 +126,7 @@ async def register_document(
     can be silently dropped if the process lifecycle ends between the
     HTTP response and the task completion.
     """
+    require_legacy_ingestion()
     return document_service.register_document(
         user_id=user_id, request=request, background_tasks=background_tasks
     )
@@ -136,12 +146,14 @@ def list_documents(
     """
     Retrieve a paginated list of documents.
     """
-    return document_service.list_documents(
+    response = document_service.list_documents(
         user_id=user_id,
         status_filter=status_filter,
         limit=limit,
         cursor=cursor,
     )
+    response.uploads_enabled = settings.legacy_ingestion_enabled
+    return response
 
 
 @router.get(

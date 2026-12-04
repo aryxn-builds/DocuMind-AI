@@ -18,6 +18,7 @@ type Document = {
 export function DocumentDashboard() {
   const [documents, setDocuments] = useState<Document[]>([])
   const [isUploading, setIsUploading] = useState(false)
+  const [uploadsEnabled, setUploadsEnabled] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -39,6 +40,7 @@ export function DocumentDashboard() {
       if (!res.ok) throw new Error('Failed to fetch documents')
       const data = await res.json()
       setDocuments(data.documents)
+      setUploadsEnabled(data.uploads_enabled === true)
       setError(null)
     } catch (err: unknown) {
       const e = err as { name?: string }
@@ -63,15 +65,16 @@ export function DocumentDashboard() {
 
   // Auto-poll while any document is still processing
   useEffect(() => {
+    if (!uploadsEnabled) return
     const hasPending = documents.some(d => d.status === 'processing' || d.status === 'queued')
     if (!hasPending) return
     const interval = setInterval(() => fetchDocuments(true), 4000)
     return () => clearInterval(interval)
-  }, [documents, fetchDocuments])
+  }, [documents, fetchDocuments, uploadsEnabled])
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !uploadsEnabled) return
 
     setIsUploading(true)
     setError(null)
@@ -182,7 +185,10 @@ export function DocumentDashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Your Documents</h2>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">Upload and manage your documents for processing.</p>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+            {uploadsEnabled ? 'Upload and manage your documents for processing.' :
+              'Uploads and processing are temporarily paused. Your existing ready documents are available.'}
+          </p>
         </div>
         
         <div>
@@ -190,12 +196,13 @@ export function DocumentDashboard() {
             type="file"
             ref={fileInputRef}
             onChange={handleUpload}
+            disabled={!uploadsEnabled || isUploading}
             className="hidden"
             accept=".pdf,.docx,.png,.jpg,.jpeg"
           />
           <button
             onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
+            disabled={!uploadsEnabled || isUploading}
             className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 disabled:pointer-events-none disabled:opacity-50 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 h-10 px-6 py-2 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 shadow-sm"
           >
             {isUploading ? (
@@ -232,11 +239,13 @@ export function DocumentDashboard() {
           </div>
           <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-2">No documents yet</h3>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-sm mb-6">
-            Upload your first document to start extracting intelligence and asking questions.
+            {uploadsEnabled ? 'Upload your first document to start asking questions.' :
+              'Documents will appear here when they are available.'}
           </p>
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors bg-white border border-zinc-200 text-zinc-900 hover:bg-zinc-50 h-10 px-6 py-2 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-800"
+            disabled={!uploadsEnabled || isUploading}
+            className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors bg-white border border-zinc-200 text-zinc-900 hover:bg-zinc-50 h-10 px-6 py-2 dark:bg-zinc-900 dark:border-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
           >
             <Upload className="w-4 h-4" />
             Upload your first document

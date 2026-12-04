@@ -23,17 +23,38 @@ RUN set -eu; \
     dpkg-deb -e "$1" /patch/libssl/control; \
     cp /patch/libssl/control/md5sums /runtime-patch/var/lib/dpkg/status.d/libssl3t64.md5sums
 
+# Build upstream fixes for native libraries that still lack trixie updates.
+# Only the resulting shared objects are copied into the runtime.
+FROM runtime-security AS native-libraries
+RUN apt-get install -y --no-install-recommends gcc libc6-dev make xz-utils
+WORKDIR /build/native
+RUN python -c "from hashlib import sha3_256; from pathlib import Path; from urllib.request import urlopen; payload = urlopen('https://sqlite.org/2026/sqlite-amalgamation-3540100.zip', timeout=60).read(); assert sha3_256(payload).hexdigest() == '92281c86e2957f9b9305890f9ac04204caa7b677cc868dc326d942689df28e30'; Path('sqlite.zip').write_bytes(payload)" \
+    && python -m zipfile -e sqlite.zip sqlite \
+    && mkdir -p /native/usr/lib/x86_64-linux-gnu \
+    && gcc -shared -fPIC -O2 -Wl,-soname,libsqlite3.so.0,-z,relro,-z,now \
+        -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_SESSION -DSQLITE_ENABLE_PREUPDATE_HOOK \
+        sqlite/sqlite-amalgamation-3540100/sqlite3.c -ldl -lm -pthread \
+        -o /native/usr/lib/x86_64-linux-gnu/libsqlite3.so.0
+RUN python -c "from hashlib import sha256; from pathlib import Path; from urllib.request import urlopen; payload = urlopen('https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz', timeout=60).read(); assert sha256(payload).hexdigest() == '61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa'; Path('expat.tar.xz').write_bytes(payload)" \
+    && tar -xJf expat.tar.xz \
+    && cd expat-2.11.0 \
+    && ./configure --prefix=/usr --libdir=/usr/lib/x86_64-linux-gnu \
+        --disable-static --without-examples --without-tests --without-docbook --without-xmlwf \
+    && make -j2 \
+    && make install DESTDIR=/expat-install \
+    && cp -a /expat-install/usr/lib/x86_64-linux-gnu/libexpat.so.1* /native/usr/lib/x86_64-linux-gnu/
+
 # Match the builder's Debian distribution and Python ABI. Keep package
 # metadata from the supported runtime for vulnerability scanning.
 FROM gcr.io/distroless/python3-debian13:nonroot@sha256:1929816372bb66828cc6f57c9bb2458d6fb07b5ec0dd50de33429a999cbb007d AS runtime
 WORKDIR /app
 COPY --from=runtime-security /runtime-patch/ /
 
-# CPython's uuid module falls back to the standard-library implementation.
-# Remove the unused native library and its package metadata together.
+# Remove the optional native UUID library and the two superseded Debian
+# libraries. The workflow records the actual versions of the replacements.
 USER 0:0
-RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nlibs = tuple(Path('/usr/lib/x86_64-linux-gnu').glob('libuuid.so.1*'))\nassert libs, 'Expected libuuid from the pinned base'\nfor lib in libs:\n    lib.unlink()\nstatus = Path('/var/lib/dpkg/status.d/libuuid1')\nstatus.unlink()\nstatus.with_suffix('.md5sums').unlink(missing_ok=True)"]
-
+RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nsystem_libs = Path('/usr/lib/x86_64-linux-gnu')\npackage_status = Path('/var/lib/dpkg/status.d')\nfor package, soname in [('libuuid1', 'libuuid.so.1'), ('libsqlite3-0', 'libsqlite3.so.0'), ('libexpat1', 'libexpat.so.1')]:\n    libraries = tuple(system_libs.glob(soname + '*'))\n    assert libraries, package\n    for library in libraries:\n        library.unlink()\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)"]
+COPY --from=native-libraries /native/ /
 COPY --from=dependencies /install/lib/python3.13/site-packages/ /opt/python/
 COPY app ./app
 

@@ -31,9 +31,13 @@ jobs:
         shell: bash
         run: |
           docker run --rm -i --network none "$IMAGE" - <<'PY' | tee "$RUNNER_TEMP/evidence/runtime.txt"
+          import hashlib
+          import json
           import os
+          import pyexpat
           import re
           import shutil
+          import sqlite3
           import ssl
           import uuid
           from pathlib import Path
@@ -45,10 +49,31 @@ jobs:
           assert ssl.create_default_context().get_ca_certs()
           linked_version = re.match(r"^OpenSSL (\d+)\.(\d+)\.(\d+)", ssl.OPENSSL_VERSION)
           assert linked_version and tuple(map(int, linked_version.groups())) >= (3, 5, 10), ssl.OPENSSL_VERSION
-          assert not tuple(Path("/usr/lib/x86_64-linux-gnu").glob("libuuid.so.1*"))
+          libraries = Path("/usr/lib/x86_64-linux-gnu")
+          assert not tuple(libraries.glob("libuuid.so.1*"))
           assert uuid.uuid4().version == 4 and uuid.uuid5(uuid.NAMESPACE_URL, "fixture").version == 5
-          print(ssl.OPENSSL_VERSION)
-          print("non-root runtime, working TLS trust store, and unused OS executables absent")
+          assert sqlite3.sqlite_version == "3.54.1"
+          with sqlite3.connect(":memory:") as connection:
+              assert connection.execute("select sqlite_version()").fetchone() == ("3.54.1",)
+          assert pyexpat.version_info == (2, 11, 0)
+          pyexpat.ParserCreate().Parse("<fixture/>", True)
+
+          components = []
+          for name, version, library in [
+              ("sqlite", sqlite3.sqlite_version, "libsqlite3.so.0"),
+              ("expat", ".".join(map(str, pyexpat.version_info)), "libexpat.so.1"),
+          ]:
+              path = libraries / library
+              components.append({
+                  "name": name,
+                  "version": version,
+                  "binary_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+              })
+          print(json.dumps({
+              "openssl": ssl.OPENSSL_VERSION,
+              "components": components,
+              "open_upstream_high": ["CVE-2026-137992"],
+          }))
           PY
           docker run --rm -i --network none "$IMAGE" - <<'PY'
           from io import BytesIO
@@ -106,6 +131,7 @@ jobs:
           }' "$RUNNER_TEMP/raw.json" > "$RUNNER_TEMP/evidence/scan.json"
           trivy image --input /image.tar --format cyclonedx --scanners vuln > "$RUNNER_TEMP/evidence/sbom.cdx.json"
           jq -e '.secrets == 0 and ([.vulnerabilities[], .configuration[]] | all(.severity != "HIGH" and .severity != "CRITICAL"))' "$RUNNER_TEMP/evidence/scan.json"
+          jq -e '.open_upstream_high == []' "$RUNNER_TEMP/evidence/runtime.txt"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

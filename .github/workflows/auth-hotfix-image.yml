@@ -32,8 +32,10 @@ jobs:
         run: |
           docker run --rm -i --network none "$IMAGE" - <<'PY' | tee "$RUNNER_TEMP/evidence/runtime.txt"
           import os
+          import re
           import shutil
           import ssl
+          import uuid
           from pathlib import Path
 
           assert os.getuid() == 65532
@@ -41,7 +43,10 @@ jobs:
               assert shutil.which(executable) is None, executable
           assert not Path("/usr/lib/systemd/systemd-homed").exists()
           assert ssl.create_default_context().get_ca_certs()
-          assert ssl.OPENSSL_VERSION_INFO[:3] >= (3, 5, 10), ssl.OPENSSL_VERSION
+          linked_version = re.match(r"^OpenSSL (\d+)\.(\d+)\.(\d+)", ssl.OPENSSL_VERSION)
+          assert linked_version and tuple(map(int, linked_version.groups())) >= (3, 5, 10), ssl.OPENSSL_VERSION
+          assert not tuple(Path("/usr/lib/x86_64-linux-gnu").glob("libuuid.so.1*"))
+          assert uuid.uuid4().version == 4 and uuid.uuid5(uuid.NAMESPACE_URL, "fixture").version == 5
           print(ssl.OPENSSL_VERSION)
           print("non-root runtime, working TLS trust store, and unused OS executables absent")
           PY

@@ -28,6 +28,12 @@ RUN set -eu; \
 FROM gcr.io/distroless/python3-debian13:nonroot@sha256:1929816372bb66828cc6f57c9bb2458d6fb07b5ec0dd50de33429a999cbb007d AS runtime
 WORKDIR /app
 COPY --from=runtime-security /runtime-patch/ /
+
+# CPython's uuid module falls back to the standard-library implementation.
+# Remove the unused native library and its package metadata together.
+USER 0:0
+RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nlibs = tuple(Path('/usr/lib/x86_64-linux-gnu').glob('libuuid.so.1*'))\nassert libs, 'Expected libuuid from the pinned base'\nfor lib in libs:\n    lib.unlink()\nstatus = Path('/var/lib/dpkg/status.d/libuuid1')\nstatus.unlink()\nstatus.with_suffix('.md5sums').unlink(missing_ok=True)"]
+
 COPY --from=dependencies /install/lib/python3.13/site-packages/ /opt/python/
 COPY app ./app
 

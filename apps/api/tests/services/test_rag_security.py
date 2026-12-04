@@ -63,9 +63,11 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.citation_repository")
+@patch("app.services.rag_service.document_repository")
 @patch("app.services.rag_service.gateway")
 async def test_citation_injection_rejected(
     mock_gateway,
+    mock_documents,
     mock_citation_repo,
     mock_retrieval,
     mock_message_repo,
@@ -79,6 +81,8 @@ async def test_citation_injection_rejected(
     """
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
+    document_id = uuid.uuid4()
+    mock_documents.get_document_by_id.return_value = {"id": str(document_id), "title": "Synthetic source"}
     real_chunk_id = uuid.uuid4()
     fake_chunk_id = uuid.uuid4()  # attacker / hallucinated chunk
 
@@ -86,9 +90,9 @@ async def test_citation_injection_rejected(
     mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response(
-        [_make_search_result(real_chunk_id, uuid.uuid4())]
+        [_make_search_result(real_chunk_id, document_id)]
     )
-    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(uuid.uuid4())}]
+    mock_chunk_repo.get_chunks_by_ids.return_value = [{"id": str(real_chunk_id), "document_id": str(document_id)}]
     mock_chunk_repo.get_document_summary.return_value = None
 
     # LLM response cites the REAL chunk (1) AND an invented chunk (2)
@@ -102,7 +106,7 @@ async def test_citation_injection_rejected(
 
     mock_gateway.stream_chat = _mock_stream
 
-    request = RagRequest(query="test", document_id=uuid.uuid4())
+    request = RagRequest(query="test", document_id=document_id)
     chunks = [c async for c in svc.stream_chat(user_id, conversation_id, request, {"id": str(conversation_id)})]
 
     # Check chunks and citations
@@ -181,6 +185,7 @@ async def test_groq_4xx_no_gemini_fallback():
     for status_code in _GROQ_NO_RETRY_STATUS:
         gw = AIGateway()
         gw.gemini_api_key = "fake-gemini-key"  # Gemini is available
+        gw.groq_api_key = "fake-groq-key"
         gw.groq_client = MagicMock()  # groq client exists so primary path is attempted
 
         # GroqAPIStatusError requires a Request to be bound to the Response.

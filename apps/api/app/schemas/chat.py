@@ -75,7 +75,7 @@ class ConversationResponse(BaseModel):
 # Search
 # ===========================================================================
 class SearchRequest(BaseModel):
-    query: str = Field(..., min_length=1, description="Search query")
+    query: str = Field(..., min_length=1, max_length=4000, description="Search query")
     document_id: uuid.UUID | None = Field(default=None, description="Optional document filter")
     page_numbers: list[int] | None = Field(default=None, description="Optional list of page numbers to filter")
     top_k: int = Field(default=7, ge=1, le=50, description="Number of results to return")
@@ -88,6 +88,7 @@ class SearchResult(BaseModel):
     page_number: int | None = None
     content: str
     relevance_score: float
+    document_title: str = Field(default="Document", exclude=True)
 
 class SearchResponse(BaseModel):
     results: list[SearchResult]
@@ -98,7 +99,7 @@ class SearchResponse(BaseModel):
 # RAG (Retrieval-Augmented Generation)
 # ===========================================================================
 class RagRequest(BaseModel):
-    query: str = Field(..., min_length=1, description="User question")
+    query: str = Field(..., min_length=1, max_length=4000, description="User question")
     document_id: uuid.UUID | None = Field(default=None, description="Optional document filter for single-doc chat")
     answer_depth: Literal["low", "medium", "high"] = Field(default="medium", description="Desired answer depth")
 

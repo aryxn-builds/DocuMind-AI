@@ -17,19 +17,15 @@ export default async function DocumentWorkspacePage({
   // Use getUser() for secure Server-Side authentication verification
   const { data: { user }, error } = await supabase.auth.getUser()
 
-  if (error || !user) {
+  if (error || !user?.email_confirmed_at) {
     redirect('/login')
   }
 
-  // Get the session solely to retrieve the access_token to pass to Client Components
-  const { data: { session } } = await supabase.auth.getSession()
-  const accessToken = session?.access_token || ''
-
   return (
     <DocumentWorkspaceClient
-      key={id}
+      key={`${user.id}:${id}`}
       documentId={id}
-      accessToken={accessToken}
+      userId={user.id}
       initialConversationId={conversationId ?? null}
     />
   )

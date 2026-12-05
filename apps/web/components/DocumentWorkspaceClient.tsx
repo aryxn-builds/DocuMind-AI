@@ -9,6 +9,7 @@ import dynamic from 'next/dynamic'
 import { ArrowLeft, FileText } from 'lucide-react'
 import Link from 'next/link'
 import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
+import { createClient } from '@/utils/supabase/client'
 
 const DocumentViewer = dynamic(() => import('./DocumentViewer').then(module => module.DocumentViewer), {
   loading: () => <p className="p-6 text-sm text-zinc-500">Loading document preview...</p>,
@@ -23,18 +24,38 @@ export type Conversation = {
   updated_at: string
 }
 
-interface DocumentWorkspaceClientProps {
+interface WorkspaceRouteProps {
   documentId: string
-  accessToken: string
   /** Passed from the server component by reading ?conversation= from the URL. */
   initialConversationId: string | null
 }
 
-export function DocumentWorkspaceClient({
+export function DocumentWorkspaceClient({ userId, ...route }: WorkspaceRouteProps & { userId: string }) {
+  const router = useRouter()
+  const [accessToken, setAccessToken] = useState<string>()
+
+  useEffect(() => {
+    const supabase = createClient()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user.id === userId) {
+        setAccessToken(session.access_token)
+      } else {
+        setAccessToken(undefined)
+        router.replace('/login')
+      }
+    })
+    return () => subscription.unsubscribe()
+  }, [router, userId])
+
+  if (!accessToken) return <p role="status" className="p-6 text-sm">Connecting to your workspace…</p>
+  return <DocumentWorkspace {...route} accessToken={accessToken} />
+}
+
+function DocumentWorkspace({
   documentId,
   accessToken,
   initialConversationId,
-}: DocumentWorkspaceClientProps) {
+}: WorkspaceRouteProps & { accessToken: string }) {
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -59,7 +80,7 @@ export function DocumentWorkspaceClient({
       try {
         const response = await fetch(`${api}/api/v1/documents/${documentId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(75_000)]),
         })
         const data = response.ok ? await response.json() : null
         if (!controller.signal.aborted) {

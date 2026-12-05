@@ -623,6 +623,7 @@ export function ChatPanel({
           className="relative flex items-end gap-2 bg-[#111111] border border-[#262626] rounded-lg p-2 focus-within:border-[#404040] transition-colors"
         >
           <textarea
+            maxLength={4000}
             value={input}
             onChange={e => setInput(e.target.value)}
             onKeyDown={e => {

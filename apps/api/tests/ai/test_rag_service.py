@@ -12,7 +12,6 @@ def mock_dependencies():
     with patch("app.services.rag_service.conversation_repository") as mock_convo_repo, \
          patch("app.services.rag_service.message_repository") as mock_msg_repo, \
          patch("app.services.rag_service.retrieval_service") as mock_retrieval, \
-         patch("app.services.rag_service.document_repository") as mock_doc_repo, \
          patch("app.services.rag_service.gateway") as mock_gateway, \
          patch("app.services.rag_service.chunk_repository") as mock_chunk_repo:
         
@@ -20,7 +19,6 @@ def mock_dependencies():
             "convo_repo": mock_convo_repo,
             "msg_repo": mock_msg_repo,
             "retrieval": mock_retrieval,
-            "doc_repo": mock_doc_repo,
             "gateway": mock_gateway,
             "chunk_repo": mock_chunk_repo,
         }
@@ -86,11 +84,13 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
     request = RagRequest(query="Tell me about X", answer_depth="low")
 
     mock_dependencies["convo_repo"].get_conversation_by_id.return_value = {"id": conversation_id, "document_id": None}
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
-    mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
-    
-    mock_dependencies["doc_repo"].get_document_by_id.return_value = {"title": "report.pdf"}
-    
+    current_id = uuid.uuid4()
+    mock_dependencies["msg_repo"].create_message.return_value = {"id": current_id}
+    mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = [
+        {"id": uuid.uuid4(), "role": "user", "content": "Prior question"},
+        {"id": uuid.uuid4(), "role": "assistant", "content": "Unverified historical claim"},
+        {"id": current_id, "role": "user", "content": request.query},
+    ]
     mock_dependencies["retrieval"].search.return_value = SearchResponse(
         results=[
             SearchResult(
@@ -99,7 +99,8 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
                 chunk_type="text",
                 page_number=1,
                 content="X is a great feature.",
-                relevance_score=0.9
+                relevance_score=0.9,
+                document_title="report.pdf",
             )
         ],
         query_time_ms=10.0
@@ -123,6 +124,12 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
     # Assert the LLM context had "[Source: 1]" in it
     # We can inspect the arguments passed to gateway.stream_chat
     gateway_call_messages = mock_dependencies["gateway"].stream_chat.call_args[0][0]
+    mock_dependencies["msg_repo"].list_messages_for_conversation.assert_called_once_with(
+        conversation_id, user_id, latest=10,
+    )
+    assert json.loads(gateway_call_messages[1]["content"]) == {
+        "prior_questions_for_reference_only": ["Prior question"],
+    }
     system_prompt = gateway_call_messages[0]["content"]
     evidence = json.loads(gateway_call_messages[-1]["content"])["untrusted_evidence"]
     assert evidence == [{"source":"1","title":"report.pdf","page":1,"excerpt":"X is a great feature."}]

@@ -158,6 +158,7 @@ class RetrievalService:
                 page_number=chunk.get("page_number"),
                 content=chunk["content_preview"],
                 relevance_score=score,
+                document_title=chunk["document"].get("title") or "Document",
             ))
             seen.add(chunk_id)
             if len(results) == request.top_k:

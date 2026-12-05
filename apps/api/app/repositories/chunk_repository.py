@@ -1,9 +1,9 @@
 import logging
 
-from supabase import Client, create_client
+from supabase import Client
 
 from app.ai.models import Chunk
-from app.core.config import settings
+from app.core.backend_io import backend_client
 from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 TABLE = "document_chunks"
 
 def _client() -> Client:
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
 def chunk_records(chunks: list[Chunk]) -> list[dict]:
     return [
@@ -84,7 +84,7 @@ def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
         .table(TABLE)
         .select(
             "id,document_id,user_id,qdrant_point_id,chunk_type,page_number,content_preview,ingestion_generation,"
-            "document:documents!inner(id,user_id,status,file_path,ingestion_generation)"
+            "document:documents!inner(id,user_id,title,status,file_path,ingestion_generation)"
         )
         .in_("id", chunk_ids)
         .eq("user_id", user_id)

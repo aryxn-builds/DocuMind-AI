@@ -40,6 +40,7 @@ def _make_search_result(chunk_id: uuid.UUID, document_id: uuid.UUID) -> MagicMoc
     res.document_id = document_id
     res.page_number = 1
     res.content = "Sample chunk content."
+    res.document_title = "Synthetic source"
     res.relevance_score = 0.9
     return res
 
@@ -62,11 +63,9 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 @patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
-@patch("app.services.rag_service.document_repository")
 @patch("app.services.rag_service.gateway")
 async def test_citation_injection_rejected(
     mock_gateway,
-    mock_documents,
     mock_retrieval,
     mock_message_repo,
     mock_convo_repo,
@@ -80,7 +79,6 @@ async def test_citation_injection_rejected(
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
     document_id = uuid.uuid4()
-    mock_documents.get_document_by_id.return_value = {"id": str(document_id), "title": "Synthetic source"}
     real_chunk_id = uuid.uuid4()
     fake_chunk_id = uuid.uuid4()  # attacker / hallucinated chunk
 
@@ -279,10 +277,9 @@ async def test_streaming_failure_no_assistant_message(
     mock_gateway.stream_chat = _failing_stream
 
     request = RagRequest(query="anything", document_id=None)
-    with patch("app.services.rag_service.document_repository") as documents, patch(
+    with patch(
         "app.services.rag_service.chunk_repository.get_chunks_by_ids", return_value=[]
     ):
-        documents.get_document_by_id.return_value = {"title": "Synthetic document"}
         chunks = [c async for c in svc.stream_chat(
             user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id}
         )]

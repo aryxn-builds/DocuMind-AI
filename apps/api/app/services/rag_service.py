@@ -16,7 +16,7 @@ from app.ai.gateway import gateway
 from app.ai.tracer import observe
 from app.core.config import settings
 from app.core.backend_io import blocking_io
-from app.repositories import conversation_repository, message_repository, document_repository, chunk_repository
+from app.repositories import conversation_repository, message_repository, chunk_repository
 from app.schemas.chat import RagRequest, SearchRequest
 from app.services.answer_format import format_answer
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
@@ -44,7 +44,7 @@ class RagService:
             request = request.model_copy(update={"document_id": scope})
 
         # 2. Persist user message
-        await blocking_io(message_repository.create_message,
+        current_message = await blocking_io(message_repository.create_message,
             user_id=user_id,
             conversation_id=conversation_id,
             role="user",
@@ -115,30 +115,39 @@ class RagService:
         # Keep a representative mix of pages for broad questions and avoid
         # spending the whole context on duplicate previews from one page.
         chunk_map = {}
-        doc_cache = {}
         per_page = {}
         used_previews = set()
         context_length = 0
         snippets = []
+        if query_analysis.is_broad:
+            primary = {}
+            additional = []
+            for result in evidence:
+                page = (result.document_id, result.page_number)
+                if page in primary:
+                    additional.append(result)
+                else:
+                    primary[page] = result
+            evidence = [*primary.values(), *additional]
         for result in evidence:
             page_key = (result.document_id, result.page_number)
             preview = result.content.strip()
-            if (preview in used_previews or context_length + len(preview) > 10_000
+            preview_size = len(preview.encode())
+            if ((result.document_id, preview) in used_previews or context_length + preview_size > 10_000
                     or (query_analysis.is_broad and per_page.get(page_key, 0) >= 2)):
                 continue
-            if result.document_id not in doc_cache:
-                document = await blocking_io(document_repository.get_document_by_id, result.document_id, user_id)
-                doc_cache[result.document_id] = document.get("title", "Document") if document else "Document"
-            filename = doc_cache[result.document_id]
+            filename = result.document_title
             label = str(len(snippets) + 1)
             chunk_map[label] = (result, filename)
             snippets.append({"source": label, "title": filename, "page": result.page_number, "excerpt": preview})
-            used_previews.add(preview)
+            used_previews.add((result.document_id, preview))
             per_page[page_key] = per_page.get(page_key, 0) + 1
-            context_length += len(preview)
+            context_length += preview_size
 
         # Retrieve conversation history
-        history = await blocking_io(message_repository.list_messages_for_conversation, conversation_id, user_id)
+        history = await blocking_io(
+            message_repository.list_messages_for_conversation, conversation_id, user_id, latest=10,
+        )
         
         # Update conversation timestamp and optionally the title if this is the first message
         if len(history) == 1:
@@ -149,10 +158,14 @@ class RagService:
 
         messages = [{"role": "system", "content": system_prompt}]
         # Historical assistant output can include legacy unverified evidence.
-        messages.extend(
-            {"role": "user", "content": message["content"]}
-            for message in history[:-1][-9:] if message["role"] == "user"
-        )
+        prior_questions = [
+            message["content"] for message in history
+            if message["role"] == "user" and message["id"] != current_message["id"]
+        ]
+        if prior_questions:
+            messages.append({"role": "user", "content": json.dumps({
+                "prior_questions_for_reference_only": [question[:600] for question in prior_questions[-4:]],
+            }, ensure_ascii=False)})
         messages.append({
             "role": "user",
             "content": json.dumps({"question": request.query, "untrusted_evidence": snippets}, ensure_ascii=False),

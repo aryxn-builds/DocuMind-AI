@@ -7,7 +7,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
     && PYTHONPATH=/install/lib/python3.13/site-packages python -m pip check
 
 FROM dependencies AS qualification-dependencies
-RUN python -m pip install --no-cache-dir --target /qualification pytest==9.0.2
+RUN python -m pip install --no-cache-dir --target /qualification pytest==9.0.2 pytest-asyncio==1.4.0
 
 FROM dependencies AS runtime-security
 # Supply the Debian security update that the pinned Distroless base lacks.

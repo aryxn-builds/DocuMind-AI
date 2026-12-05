@@ -1,6 +1,8 @@
 import { ResetPasswordForm } from './ResetPasswordForm'
 import { createClient } from '@/utils/supabase/server'
 import Link from 'next/link'
+import { cookies } from 'next/headers'
+import { recoveryCookie } from '@/utils/supabase/email-auth'
 
 export default async function ResetPasswordPage({
   searchParams,
@@ -9,8 +11,9 @@ export default async function ResetPasswordPage({
 }) {
   const { error } = await searchParams
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) {
+  const { data } = await supabase.auth.getClaims()
+  const store = await cookies()
+  if (!data?.claims.session_id || store.get(recoveryCookie)?.value !== data.claims.session_id) {
     return (
       <div className="flex min-h-screen w-full flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
         <main className="flex-1 flex items-center justify-center p-6">
@@ -48,7 +51,7 @@ export default async function ResetPasswordPage({
           </div>
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
-            <ResetPasswordForm initialError={error} />
+            <ResetPasswordForm initialError={error === 'password' ? 'Use matching passwords of at least 12 characters.' : error ? 'Password could not be updated. Try a new reset link.' : undefined} />
           </div>
         </div>
       </main>

@@ -15,6 +15,7 @@ import time
 from app.ai.gateway import gateway
 from app.ai.tracer import observe
 from app.core.config import settings
+from app.core.backend_io import blocking_io
 from app.repositories import conversation_repository, message_repository, document_repository, chunk_repository
 from app.schemas.chat import RagRequest, SearchRequest
 from app.services.answer_format import format_answer
@@ -27,7 +28,7 @@ class RagService:
     @observe(name="rag_service.stream_chat", capture_input=False, capture_output=False)
     async def stream_chat(
         self, user_id: str, conversation_id: uuid.UUID, request: RagRequest, convo: dict
-    ) -> AsyncGenerator[str, None]:
+    ) -> AsyncGenerator[dict, None]:
         """
         Executes the RAG pipeline and yields server-sent events (SSE).
         """
@@ -43,7 +44,7 @@ class RagService:
             request = request.model_copy(update={"document_id": scope})
 
         # 2. Persist user message
-        message_repository.create_message(
+        await blocking_io(message_repository.create_message,
             user_id=user_id,
             conversation_id=conversation_id,
             role="user",
@@ -51,6 +52,7 @@ class RagService:
         )
 
         # 3. Retrieve relevant chunks
+        yield {"type": "progress", "stage": "searching"}
         t_search_start = time.perf_counter()
         
         query_analysis = query_router.analyze(request.query)
@@ -66,7 +68,7 @@ class RagService:
             similarity_threshold=similarity_threshold_val
         )
         try:
-            search_results = retrieval_service.search(user_id, search_request)
+            search_results = await blocking_io(retrieval_service.search, user_id, search_request)
             evidence = search_results.results
             fallback = "I couldn't find verified evidence in the provided documents."
         except EvidenceUnavailable:
@@ -77,19 +79,19 @@ class RagService:
             if query_analysis.page_numbers and fallback.startswith("I couldn't"):
                 pages = ", ".join(str(page) for page in query_analysis.page_numbers)
                 fallback = f"I couldn't find indexed content for page {pages} in this document."
-            message_repository.create_message(
+            await blocking_io(message_repository.create_message,
                 user_id=user_id, conversation_id=conversation_id,
                 role="assistant", content=fallback, provider="system", model="system",
             )
-            conversation_repository.update_conversation_timestamp_and_title(conversation_id, user_id)
+            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
             yield {"type": "chunk", "content": fallback}
             return
 
         logger.info("[PERF_CHAT] verified_search_ms=%d", int((time.perf_counter() - t_search_start) * 1000))
 
         depth_instruction = {
-            "low": "Provide a concise answer with key points only. Keep it around 100-250 words.",
-            "medium": "Provide a balanced explanation with useful details. Use bullets where appropriate. Keep it around 250-600 words.",
+            "low": "Provide a concise answer with key points only. Use a sentence or short paragraph when possible.",
+            "medium": "Use only as much detail as the question needs. Preserve exact names, dates and numbers.",
             "high": "Provide a deep-dive answer with detailed explanation and supporting examples. Use structured sections. Keep it around 600-1200+ words if the context supports it."
         }
         depth_text = depth_instruction.get(request.answer_depth, depth_instruction["medium"])
@@ -103,6 +105,7 @@ class RagService:
             "provide partial coverage even for an overview. Explain relevant gaps. "
             "Cite important factual claims using the exact [Source: N] labels supplied. "
             "Never invent source identifiers, page numbers, file names or line numbers. "
+            "Place evidence labels next to the claims they support. Quote exact statements when asked. "
             "Use normal Markdown and meaningful sections where helpful. Use tables only "
             "when useful, with a header, separator and one line per row. Prefer lists for "
             "multiline explanations. Do not use HTML or external citation syntax. "
@@ -124,7 +127,7 @@ class RagService:
                     or (query_analysis.is_broad and per_page.get(page_key, 0) >= 2)):
                 continue
             if result.document_id not in doc_cache:
-                document = document_repository.get_document_by_id(result.document_id, user_id)
+                document = await blocking_io(document_repository.get_document_by_id, result.document_id, user_id)
                 doc_cache[result.document_id] = document.get("title", "Document") if document else "Document"
             filename = doc_cache[result.document_id]
             label = str(len(snippets) + 1)
@@ -135,14 +138,14 @@ class RagService:
             context_length += len(preview)
 
         # Retrieve conversation history
-        history = message_repository.list_messages_for_conversation(conversation_id, user_id)
+        history = await blocking_io(message_repository.list_messages_for_conversation, conversation_id, user_id)
         
         # Update conversation timestamp and optionally the title if this is the first message
         if len(history) == 1:
             title = request.query[:40] + "..." if len(request.query) > 40 else request.query
-            conversation_repository.update_conversation_timestamp_and_title(conversation_id, user_id, title=title)
+            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id, title=title)
         else:
-            conversation_repository.update_conversation_timestamp_and_title(conversation_id, user_id)
+            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
 
         messages = [{"role": "system", "content": system_prompt}]
         # Historical assistant output can include legacy unverified evidence.
@@ -156,6 +159,7 @@ class RagService:
         })
 
         # Buffer a bounded answer until its citations and persistence are verified.
+        yield {"type": "progress", "stage": "generating"}
         parts = []
         length = 0
         provider = model = "system"
@@ -173,8 +177,10 @@ class RagService:
             logger.warning("rag.generation_unavailable error_type=%s", type(error).__name__)
             parts.clear()
 
+        yield {"type": "progress", "stage": "verifying"}
+
         # Refresh both chunk and parent ownership immediately before constructing citations.
-        checked = chunk_repository.get_chunks_by_ids(
+        checked = await blocking_io(chunk_repository.get_chunks_by_ids,
             [str(result.chunk_id) for result, _ in chunk_map.values()], user_id
         )
         checked_by_id = {str(row["id"]): row for row in checked}
@@ -213,7 +219,7 @@ class RagService:
                 "relevance_score": result.relevance_score,
                 "filename": filename,
             })
-        message_repository.persist_verified_answer(
+        await blocking_io(message_repository.persist_verified_answer,
             user_id=user_id, conversation_id=conversation_id, content=answer,
             provider=provider, model=model, citations=citations,
         )

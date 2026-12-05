@@ -1,1 +1,1 @@
-{"git": {"deploymentEnabled": {"feature/secure-functionality-restoration": false}}}
+{"git": {"deploymentEnabled": {"feature/secure-functionality-restoration": false, "feature/public-release-qualification": false}}}

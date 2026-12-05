@@ -90,7 +90,7 @@ def test_mixed_vectors_use_only_database_verified_content(monkeypatch):
     owner, foreign, document, other_doc = (str(uuid4()) for _ in range(4))
     valid, deleted, missing_parent, wrong_owner, wrong_document, foreign_payload = (str(uuid4()) for _ in range(6))
     service = RetrievalService()
-    service.embedding_service = Mock()
+    service.embedding_service = Mock(model_name="fixture", **{"embed_query.return_value": [0.1, 0.2]})
     service.qdrant_service = Mock()
     service.qdrant_service.client.query_points.return_value.points = [
         point(owner, document, deleted), point(owner, document, missing_parent),
@@ -122,3 +122,20 @@ def test_mixed_vectors_use_only_database_verified_content(monkeypatch):
     query.execute.side_effect = RuntimeError("private dependency detail")
     with pytest.raises(EvidenceUnavailable, match="temporarily unavailable"):
         service.search(owner, SearchRequest(query="fixture", document_id=document))
+
+def test_query_embedding_cache_is_owner_and_model_scoped(monkeypatch):
+    from app.core.config import settings
+    from app.services.retrieval_service import RetrievalService
+
+    monkeypatch.setattr(settings, "query_cache_entries", 2)
+    service = RetrievalService()
+    embed = Mock(return_value=[0.1, 0.2])
+    service.embedding_service = Mock(model_name="fixture", embed_query=embed)
+    assert service._query_vector("owner-a", "question") == [0.1, 0.2]
+    assert service._query_vector("owner-a", "question") == [0.1, 0.2]
+    assert embed.call_count == 1
+    service._query_vector("owner-b", "question")
+    service.embedding_service.model_name = "new-model"
+    service._query_vector("owner-a", "question")
+    assert embed.call_count == 3
+    assert len(service._embeddings) == 2

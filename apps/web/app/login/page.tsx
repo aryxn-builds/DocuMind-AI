@@ -1,3 +1,4 @@
+import { AuthChallenge } from '@/components/AuthChallenge'
 import Link from 'next/link'
 import { login } from './actions'
 import { ArrowLeft } from 'lucide-react'
@@ -78,21 +79,23 @@ export default async function LoginPage({
 
               {error && (
                 <div className="rounded-lg bg-red-50 dark:bg-red-950/50 p-3 text-sm font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50">
-                  {error}
+                  {error === 'expired' ? 'This link is invalid or expired.' : 'Sign-in failed. Check your details and verify your email.'}
                 </div>
               )}
 
               {message && (
                 <div className="rounded-lg bg-green-50 dark:bg-green-950/50 p-3 text-sm font-medium text-green-700 dark:text-green-400 border border-green-200 dark:border-green-900/50">
-                  {message}
+                  {message === 'password-updated' ? 'Password updated. Sign in with your new password.' : 'Check your email for the next step.'}
                 </div>
               )}
 
+              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
               <SubmitButton loadingText="Signing in...">
                 Sign In
               </SubmitButton>
             </form>
 
+            <p className="mt-4 text-center text-sm"><Link className="underline" href="/verify-email">Resend verification email</Link></p>
             <div className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
               Don&apos;t have an account?{' '}
               <Link

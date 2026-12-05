@@ -17,8 +17,8 @@ export function ResetPasswordForm({ initialError }: { initialError?: string }) {
       return
     }
 
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters long.')
+    if (password.length < 12) {
+      setError('Password must be at least 12 characters long.')
       return
     }
 
@@ -47,7 +47,7 @@ export function ResetPasswordForm({ initialError }: { initialError?: string }) {
           name="password"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={12} maxLength={128}
         />
       </div>
 
@@ -63,7 +63,7 @@ export function ResetPasswordForm({ initialError }: { initialError?: string }) {
           name="confirmPassword"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={12} maxLength={128}
         />
       </div>
 

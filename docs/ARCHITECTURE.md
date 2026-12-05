@@ -547,3 +547,19 @@ See `SECURITY.md` §15 for full security requirements for this endpoint.
 | OD-ARCH-08 | External monitoring provider (GitHub Actions / uptime service) | OPEN DECISION |
 | OD-ARCH-09 | Health check cadence for production monitoring | OPEN DECISION |
 | OD-ARCH-10 | Separate `/health` + `/ready` vs. single endpoint | PROPOSED: separate |
+
+## Public release qualification
+
+Supabase Auth remains the account authority. Configure the public application origin without a trailing slash and allow only the exact callback URLs. The confirmation and recovery templates in `supabase/templates` target an interstitial that consumes the one-time token only after a user submits the form. Recovery binds the form to the verified Supabase session and gives it a ten-minute window. Registration stays closed until the application switch, confirmed-email enforcement, a verified SMTP sender and server-side Turnstile are all in place. Configure a 12-character minimum on Supabase as well as in the application. Leave link tracking disabled and test a real external recipient before opening registration.
+
+Use the operator worker with one concurrent ingestion and existing fenced retries. Render Free does not provide a background worker, and its web instance can sleep or restart. An API-spawned processing task or request-bound run shares the serving budget and has not demonstrated safe cold-start, memory and crash recovery behavior. No additional host or keepalive traffic is used. New uploads pause when the operator heartbeat expires.
+
+The API startup path no longer calls the model catalog. Configured provider fallback stays in the gateway, quota accounting applies to every retry, and the gateway discards partial answers when generation fails. The readiness endpoint checks database access separately from process liveness. API timers use the route pattern and a generated request ID. Retrieval times the embedding, index and authoritative validation steps without including inputs. A bounded cache holds only model-specific query vectors, partitioned by owner and exact query digest. Qdrant retrieval and authoritative ownership, page and generation validation run on every search.
+
+The application displays real upload progress, reports the current generation stage and allows cancellation. Answer text is still released only after verification and persistence. The document list insert and registration path keeps the existing 15 MB production cap and all emergency policies. Upload retries retain the existing durable job fences.
+
+### Qualification evidence
+
+Eight warm public requests per endpoint from the developer machine returned HTTP 200. The median server-response start was 373 ms for the Vercel login page and 411 ms for Render health. The observations include internet and TLS latency. The service state before the series was unknown, so the slowest observation is not a verified cold start or p95 estimate. A separate eight-run isolated lifecycle test with a deterministic 250 ms model-catalog response measured median time to lifecycle yield at 260.41 ms before and 0.04 ms after, with eight catalog calls removed. This measures application lifecycle work only. Actual provider generation time, hosted cold starts and production frontend vitals need a post-deploy measurement.
+
+Public release requires a permitted scope for AI processing. Gemini unpaid terms exclude sensitive, personal and confidential content and restrict age and regional availability. A public synthetic-document demo and a public private-document service have different provider requirements. Keep public signup closed until the chosen scope and its controls are approved. For rollback, keep the existing deployment identities available, close signup first, and leave all existing ownership and write protections active. No schema migration is required for this candidate.

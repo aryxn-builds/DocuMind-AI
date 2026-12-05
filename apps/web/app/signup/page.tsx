@@ -1,3 +1,5 @@
+import { signupAvailable } from '@/utils/supabase/email-auth'
+import { AuthChallenge } from '@/components/AuthChallenge'
 import Link from 'next/link'
 import { signup } from '../login/actions'
 import { ArrowLeft } from 'lucide-react'
@@ -10,6 +12,13 @@ export default async function SignupPage({
   searchParams: Promise<{ error?: string, message?: string }>
 }) {
   const { error, message } = await searchParams
+
+  if (!signupAvailable) return (
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-6">
+      <h1 className="text-2xl font-semibold">Registration is currently closed</h1>
+      <Link className="underline" href="/login">Sign in with an existing account</Link>
+    </main>
+  )
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -82,22 +91,24 @@ export default async function SignupPage({
                   name="password"
                   autoComplete="new-password"
                   required
-                  minLength={6}
+                  minLength={12}
+                  maxLength={128}
                 />
               </div>
 
               {error && (
                 <div className="rounded-lg bg-red-50 dark:bg-red-950/50 p-3 text-sm font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50">
-                  {error}
+                  {error === 'invalid' ? 'Enter a valid email and a password of at least 12 characters, then complete verification.' : 'Registration is currently unavailable.'}
                 </div>
               )}
 
               {message && (
                 <div className="rounded-lg bg-green-50 dark:bg-green-950/50 p-3 text-sm font-medium text-green-700 dark:text-green-400 border border-green-200 dark:border-green-900/50">
-                  {message}
+                  If registration can proceed, we?ll send a verification link.
                 </div>
               )}
 
+              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
               <SubmitButton loadingText="Signing up...">
                 Sign Up
               </SubmitButton>

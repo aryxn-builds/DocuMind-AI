@@ -1,20 +1,22 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { authOrigin, recoveryCookie } from '@/utils/supabase/email-auth'
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url)
-  const code = searchParams.get('code')
-  // if "next" is in param, use it as the redirect URL
-  const next = searchParams.get('next') ?? '/dashboard'
-
+  const params = new URL(request.url).searchParams
+  const code = params.get('code')
+  const origin = authOrigin()
+  const recovery = params.get('next') === '/reset-password'
   if (code) {
     const supabase = await createClient()
-    const { error } = await supabase.auth.exchangeCodeForSession(code)
-    if (!error) {
-      return NextResponse.redirect(`${origin}${next}`)
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code)
+    if (!error && data.user?.email_confirmed_at && !recovery) {
+      const response = NextResponse.redirect(new URL('/dashboard', origin))
+      response.cookies.delete(recoveryCookie)
+      return response
     }
+    if (recovery && data.session) await supabase.auth.signOut({ scope: 'local' })
   }
-
-  // return the user to an error page with instructions
-  return NextResponse.redirect(`${origin}/login?error=Could not authenticate user`)
+  const path = recovery ? '/forgot-password?error=expired' : '/login?error=expired'
+  return NextResponse.redirect(new URL(path, origin))
 }

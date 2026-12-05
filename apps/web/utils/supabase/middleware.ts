@@ -1,76 +1,38 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { recoveryCookie } from './email-auth'
 
 export async function updateSession(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({
-    request,
-  })
-
+  let response = NextResponse.next({ request })
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        getAll() {
-          return request.cookies.getAll()
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({
-            request,
-          })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          )
+        getAll: () => request.cookies.getAll(),
+        setAll(cookies) {
+          cookies.forEach(({ name, value }) => request.cookies.set(name, value))
+          response = NextResponse.next({ request })
+          cookies.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
         },
       },
-    }
+    },
   )
 
-  // IMPORTANT: Avoid writing any logic between createServerClient and
-  // supabase.auth.getUser(). A simple mistake could make it very hard to debug
-  // issues with users being randomly logged out.
+  const { data } = await supabase.auth.getClaims()
+  const path = request.nextUrl.pathname
+  const claims = data?.claims
+  const recovering = claims?.session_id && request.cookies.get(recoveryCookie)?.value === claims.session_id
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  const isRecovery = (user as any)?.amr?.some((method: any) => method.method === 'recovery')
-
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith('/login') &&
-    !request.nextUrl.pathname.startsWith('/signup') &&
-    !request.nextUrl.pathname.startsWith('/forgot-password') &&
-    !request.nextUrl.pathname.startsWith('/reset-password') &&
-    !request.nextUrl.pathname.startsWith('/auth') &&
-    request.nextUrl.pathname !== '/'
-  ) {
-    // no user, potentially respond by redirecting the user to the login page
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
-    return NextResponse.redirect(url)
+  let destination: string | undefined
+  if (!claims?.sub && (path === '/dashboard' || path.startsWith('/dashboard/'))) destination = '/login'
+  else if (recovering && path !== '/reset-password') destination = '/reset-password'
+  else if (claims?.sub && !recovering && ['/login', '/signup', '/forgot-password'].includes(path)) {
+    destination = '/dashboard'
   }
+  if (!destination) return response
 
-  if (isRecovery && request.nextUrl.pathname !== '/reset-password') {
-    // Force recovery sessions to reset-password
-    const url = request.nextUrl.clone()
-    url.pathname = '/reset-password'
-    return NextResponse.redirect(url)
-  }
-
-  if (
-    user && 
-    !isRecovery &&
-    (request.nextUrl.pathname.startsWith('/login') ||
-     request.nextUrl.pathname.startsWith('/signup') ||
-     request.nextUrl.pathname.startsWith('/forgot-password') ||
-     request.nextUrl.pathname.startsWith('/reset-password'))
-  ) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
-    return NextResponse.redirect(url)
-  }
-
-  return supabaseResponse
+  const redirect = NextResponse.redirect(new URL(destination, request.url))
+  response.cookies.getAll().forEach(cookie => redirect.cookies.set(cookie))
+  return redirect
 }

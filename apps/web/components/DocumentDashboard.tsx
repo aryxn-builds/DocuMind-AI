@@ -48,10 +48,39 @@ function processingLabel(doc: Document) {
   return doc.status
 }
 
+const uploadMimeTypes: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+}
+
+function putFile(url: string, file: File, mimeType: string, progress: (value: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const upload = new XMLHttpRequest()
+    upload.open('PUT', url)
+    upload.timeout = 90_000
+    upload.setRequestHeader('Content-Type', mimeType)
+    upload.upload.onprogress = event => {
+      if (event.lengthComputable) progress(Math.round(event.loaded * 100 / event.total))
+    }
+    upload.onload = () => {
+      if (upload.status >= 200 && upload.status < 300) resolve()
+      else reject(new Error('Could not upload this document. Try again.'))
+    }
+    upload.onerror = upload.ontimeout = () => reject(new Error('Upload connection interrupted. Try again.'))
+    upload.send(file)
+  })
+}
+
 export function DocumentDashboard() {
   const [documents, setDocuments] = useState<Document[]>([])
   const [ingestionAccepting, setIngestionAccepting] = useState<boolean | null>(null)
   const [isUploading, setIsUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null)
+  const [starting, setStarting] = useState(false)
+  const uploadInProgress = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [actingOn, setActingOn] = useState<string | null>(null)
@@ -69,7 +98,7 @@ export function DocumentDashboard() {
         headers: {
           'Authorization': `Bearer ${session.access_token}`
         },
-        signal
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75_000)]) : AbortSignal.timeout(75_000)
       })
       if (!res.ok) throw new Error('Failed to fetch documents')
       const data = await res.json()
@@ -90,9 +119,18 @@ export function DocumentDashboard() {
 
   useEffect(() => {
     const abortController = new AbortController()
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchDocuments(false, abortController.signal)
-    return () => abortController.abort()
+    const waking = setTimeout(() => setStarting(true), 1800)
+    queueMicrotask(() => {
+      if (abortController.signal.aborted) return
+      void fetchDocuments(false, abortController.signal).finally(() => {
+        clearTimeout(waking)
+        if (!abortController.signal.aborted) setStarting(false)
+      })
+    })
+    return () => {
+      abortController.abort()
+      clearTimeout(waking)
+    }
   }, [fetchDocuments])
 
   const hasActiveJob = documents.some(doc => activeStatuses.has(doc.status))
@@ -141,10 +179,18 @@ export function DocumentDashboard() {
     }
   }
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file || ingestionAccepting !== true) return
+  const handleUpload = async (file?: File) => {
+    if (!file || ingestionAccepting !== true || uploadInProgress.current) return
+    const extension = file.name.split('.').at(-1)?.toLowerCase() ?? ''
+    const mimeType = uploadMimeTypes[extension]
+    if (!mimeType || (file.type && file.type !== mimeType) || file.size === 0 || file.size > 15 * 1024 ** 2) {
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      setError('Choose a non-empty PDF, DOCX, PNG or JPEG file up to 15 MB.')
+      return
+    }
 
+    uploadInProgress.current = true
+    setUploadProgress(null)
     setIsUploading(true)
     setError(null)
     
@@ -161,7 +207,7 @@ export function DocumentDashboard() {
         },
         body: JSON.stringify({
           filename: file.name,
-          file_type: file.type,
+          file_type: mimeType,
           file_size_bytes: file.size
         })
       })
@@ -175,17 +221,7 @@ export function DocumentDashboard() {
       const { document_id, signed_url, file_path } = await signedUrlRes.json()
 
       // 2. Upload directly to Supabase Storage
-      const uploadRes = await fetch(signed_url, {
-        method: 'PUT',
-        body: file,
-        headers: {
-          'Content-Type': file.type
-        }
-      })
-
-      if (!uploadRes.ok) {
-        throw new Error('Failed to upload file to storage')
-      }
+      await putFile(signed_url, file, mimeType, setUploadProgress)
 
       // 3. Register document
       const registerRes = await fetch(`${API_URL}/api/v1/documents/register`, {
@@ -198,7 +234,7 @@ export function DocumentDashboard() {
           document_id,
           file_path,
           original_filename: file.name,
-          file_type: file.type,
+          file_type: mimeType,
           file_size_bytes: file.size
         })
       })
@@ -213,7 +249,9 @@ export function DocumentDashboard() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
+      uploadInProgress.current = false
       setIsUploading(false)
+      setUploadProgress(null)
       if (fileInputRef.current) {
         fileInputRef.current.value = ''
       }
@@ -253,7 +291,18 @@ export function DocumentDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div
+        className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"
+        onDragOver={event => event.preventDefault()}
+        onDrop={event => {
+          event.preventDefault()
+          if (event.dataTransfer.files.length !== 1) {
+            setError('Drop one document at a time.')
+            return
+          }
+          void handleUpload(event.dataTransfer.files[0])
+        }}
+      >
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Your Documents</h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
@@ -267,7 +316,7 @@ export function DocumentDashboard() {
           <input
             type="file"
             ref={fileInputRef}
-            onChange={handleUpload}
+            onChange={event => void handleUpload(event.target.files?.[0])}
             disabled={isUploading || ingestionAccepting !== true}
             className="hidden"
             accept=".pdf,.docx,.png,.jpg,.jpeg"
@@ -280,7 +329,7 @@ export function DocumentDashboard() {
             {isUploading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                Uploading...
+                {uploadProgress === null ? "Preparing upload..." : uploadProgress < 100 ? `Uploading ${uploadProgress}%` : "Registering document..."}
               </>
             ) : (
               <>
@@ -295,14 +344,14 @@ export function DocumentDashboard() {
       {error && (
         <div className="p-4 rounded-xl bg-red-50 text-red-900 border border-red-200 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900/50 text-sm flex items-start gap-3">
           <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <span>{error}</span>
+          <div><span>{error}</span><button className="ml-3 underline" type="button" onClick={() => void fetchDocuments()}>Refresh</button></div>
         </div>
       )}
 
       {isLoading ? (
         <div className="flex flex-col items-center justify-center p-12 text-zinc-500">
           <Loader2 className="w-8 h-8 animate-spin text-zinc-400 mb-4" />
-          <p className="text-sm font-medium">Loading your documents...</p>
+          <p className="text-sm font-medium">{starting ? "The backend is starting. This can take about a minute." : "Loading your documents..."}</p>
         </div>
       ) : documents.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 py-20 border-2 border-dashed rounded-2xl border-zinc-200 dark:border-zinc-800 bg-white/50 dark:bg-zinc-950/50 text-center">

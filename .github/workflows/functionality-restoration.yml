@@ -2,7 +2,7 @@ name: Secure functionality restoration qualification
 
 on:
   push:
-    branches: [feature/secure-functionality-restoration]
+    branches: [feature/secure-functionality-restoration, feature/public-release-qualification]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - run: npm ci --no-fund
       - run: npm audit --omit=dev --audit-level=high
-      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx
+      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/AuthChallenge.tsx app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
       - run: npm run build
   scan:
     needs: frontend

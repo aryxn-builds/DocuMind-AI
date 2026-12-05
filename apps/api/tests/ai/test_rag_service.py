@@ -163,4 +163,5 @@ async def test_rag_service_page_not_found(mock_dependencies):
     assert search_request.top_k == 15
     assert search_request.page_numbers == [999]
     
-    assert outputs[0]["content"] == "I couldn't find indexed content for page 999 in this document."
+    assert outputs[0] == {"type": "progress", "stage": "searching"}
+    assert outputs[1]["content"] == "I couldn't find indexed content for page 999 in this document."

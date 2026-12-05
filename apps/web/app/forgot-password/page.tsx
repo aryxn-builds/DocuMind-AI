@@ -1,3 +1,4 @@
+import { AuthChallenge } from '@/components/AuthChallenge'
 import Link from 'next/link'
 import { forgotPassword } from '../login/actions'
 import { ArrowLeft } from 'lucide-react'
@@ -6,9 +7,9 @@ import { SubmitButton } from '@/components/SubmitButton'
 export default async function ForgotPasswordPage({
   searchParams,
 }: {
-  searchParams: Promise<{ message?: string }>
+  searchParams: Promise<{ message?: string; error?: string }>
 }) {
-  const { message } = await searchParams
+  const { message, error } = await searchParams
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -34,6 +35,7 @@ export default async function ForgotPasswordPage({
           </div>
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
+            {error === 'expired' && <p role="alert">This reset link is invalid or expired.</p>}
             <form action={forgotPassword} className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label
@@ -54,10 +56,11 @@ export default async function ForgotPasswordPage({
 
               {message && (
                 <div className="rounded-lg bg-green-50 dark:bg-green-950/50 p-3 text-sm font-medium text-green-700 dark:text-green-400 border border-green-200 dark:border-green-900/50">
-                  {message}
+                  If that email can receive a reset link, it will arrive shortly.
                 </div>
               )}
 
+              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
               <SubmitButton loadingText="Sending link...">
                 Send Reset Link
               </SubmitButton>

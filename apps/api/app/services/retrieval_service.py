@@ -4,6 +4,9 @@ DocuMind AI — Retrieval Service.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 import logging
 import math
 import time
@@ -13,6 +16,7 @@ from qdrant_client.http import models as qmodels
 
 from app.ai.embedding_service import EmbeddingService
 from app.ai.qdrant_service import QdrantService
+from app.core.config import settings
 from app.repositories import chunk_repository
 from app.schemas.chat import SearchRequest, SearchResponse, SearchResult
 
@@ -26,16 +30,41 @@ class RetrievalService:
     def __init__(self):
         self.qdrant_service = QdrantService()
         self.embedding_service = EmbeddingService()
+        self._embeddings: OrderedDict[tuple[str, str, bytes], tuple[float, tuple[float, ...]]] = OrderedDict()
+        self._embedding_lock = Lock()
+
+    def _query_vector(self, user_id: str, query: str) -> list[float]:
+        limit = settings.query_cache_entries
+        if not limit:
+            return self.embedding_service.embed_query(query)
+
+        key = (user_id, self.embedding_service.model_name, sha256(query.encode()).digest())
+        now = time.monotonic()
+        with self._embedding_lock:
+            cached = self._embeddings.pop(key, None)
+            if cached is not None and cached[0] > now:
+                self._embeddings[key] = cached
+                return list(cached[1])
+
+        vector = self.embedding_service.embed_query(query)
+        with self._embedding_lock:
+            self._embeddings[key] = (time.monotonic() + settings.query_cache_ttl_seconds, tuple(vector))
+            self._embeddings.move_to_end(key)
+            while len(self._embeddings) > limit:
+                self._embeddings.popitem(last=False)
+        return vector
+
 
     def search(self, user_id: str, request: SearchRequest) -> SearchResponse:
         """
         Executes a semantic search against Qdrant.
         Mandatory user_id filter ensures strict multi-tenant isolation.
         """
-        start_time = time.time()
+        start_time = time.perf_counter()
 
         # 1. Embed the query
-        query_vector = self.embedding_service.embed_query(request.query)
+        query_vector = self._query_vector(user_id, request.query)
+        embedding_done = time.perf_counter()
 
         # 2. Build filters
         # MUST include user_id to enforce isolation
@@ -77,6 +106,8 @@ class RetrievalService:
             score_threshold=request.similarity_threshold,
             with_payload=True
         )
+
+        vectors_done = time.perf_counter()
 
         # The index proposes identities and scores. All returned metadata and
         # content come from the authoritative database.
@@ -132,7 +163,13 @@ class RetrievalService:
             if len(results) == request.top_k:
                 break
 
-        query_time_ms = (time.time() - start_time) * 1000
+        finished = time.perf_counter()
+        query_time_ms = (finished - start_time) * 1000
+        logger.info(
+            "retrieval.timing embedding_ms=%.1f vectors_ms=%.1f validation_ms=%.1f results=%d",
+            (embedding_done - start_time) * 1000, (vectors_done - embedding_done) * 1000,
+            (finished - vectors_done) * 1000, len(results),
+        )
 
         return SearchResponse(
             results=results,

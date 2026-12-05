@@ -67,15 +67,19 @@ class AIGateway:
                     return
                 logger.warning(f"Groq primary model ({self.groq_model}) returned 0 tokens. Falling back.")
             except GroqAPIStatusError as e:
+                if yielded_any:
+                    raise
                 status_code = getattr(e, 'status_code', 500)
                 if status_code in _GROQ_NO_RETRY_STATUS:
-                    logger.error(f"Groq rejected request ({status_code}): {e}")
+                    logger.error(f"Groq rejected request ({status_code})")
                     await _log_perf("groq", error=str(status_code))
                     raise
                 else:
-                    logger.warning(f"Groq primary model ({self.groq_model}) failed ({status_code}): {e}")
+                    logger.warning(f"Groq primary model ({self.groq_model}) failed ({status_code})")
             except Exception as e:
-                logger.warning(f"Groq primary model ({self.groq_model}) unexpected error: {e}")
+                if yielded_any:
+                    raise
+                logger.warning("generation.groq_failed error_type=%s", type(e).__name__)
 
             if self.groq_fallback_model and self.groq_fallback_model != self.groq_model:
                 try:
@@ -91,14 +95,18 @@ class AIGateway:
                         return
                     logger.warning(f"Groq secondary model ({self.groq_fallback_model}) returned 0 tokens. Falling back.")
                 except GroqAPIStatusError as e:
+                    if yielded_any:
+                        raise
                     status_code = getattr(e, 'status_code', 500)
                     if status_code in _GROQ_NO_RETRY_STATUS:
-                        logger.error(f"Groq fallback rejected request ({status_code}): {e}")
+                        logger.error(f"Groq fallback rejected request ({status_code})")
                         await _log_perf("groq_secondary", error=str(status_code))
                         raise
-                    logger.warning(f"Groq secondary model failed ({status_code}): {e}")
+                    logger.warning(f"Groq secondary model failed ({status_code})")
                 except Exception as e:
-                    logger.warning(f"Groq secondary model unexpected error: {e}")
+                    if yielded_any:
+                        raise
+                    logger.warning("generation.groq_fallback_failed error_type=%s", type(e).__name__)
 
         if self.gemini_api_key:
             logger.info(f"Attempting fallback LLM provider (Gemini: {self.gemini_model})")
@@ -115,7 +123,9 @@ class AIGateway:
                     return
                 logger.warning(f"Primary Gemini model ({self.gemini_model}) returned 0 tokens. Falling back.")
             except Exception as e:
-                logger.error(f"Primary Gemini model ({self.gemini_model}) failed: {e}")
+                if yielded_any:
+                    raise
+                logger.warning("generation.gemini_failed error_type=%s", type(e).__name__)
                 
                 gemini_fallback = getattr(settings, 'gemini_fallback_model', None)
                 if gemini_fallback and gemini_fallback != self.gemini_model:
@@ -132,7 +142,7 @@ class AIGateway:
                             await _log_perf("gemini_secondary", fallback=True)
                             return
                     except Exception as secondary_err:
-                        logger.error(f"Secondary Gemini fallback ({gemini_fallback}) also failed: {secondary_err}")
+                        logger.warning("generation.gemini_fallback_failed error_type=%s", type(secondary_err).__name__)
                         await _log_perf("gemini_secondary", error="fallback_failed", fallback=True)
 
         await _log_perf("none", error="all_failed")
@@ -142,7 +152,7 @@ class AIGateway:
         import groq
         current_loop = asyncio.get_running_loop()
         if not self.groq_client or self._groq_client_loop is not current_loop:
-            self.groq_client = groq.AsyncGroq(api_key=self.groq_api_key)
+            self.groq_client = groq.AsyncGroq(api_key=self.groq_api_key, timeout=15, max_retries=0)
             self._groq_client_loop = current_loop
             
         use_model = model or self.groq_model
@@ -180,7 +190,6 @@ class AIGateway:
         estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
         if estimated > settings.generation_input_bytes:
             raise ValueError("Generation input is too large.")
-        await blocking_io(reserve_provider, "gemini", use_model, estimated + settings.generation_output_tokens)
         gemini_messages = []
         system_instruction = None
         for msg in messages:
@@ -195,6 +204,8 @@ class AIGateway:
         base_delay = 2
 
         for attempt in range(max_attempts):
+            await blocking_io(reserve_provider, "gemini", use_model, estimated + settings.generation_output_tokens)
+            yielded = False
             try:
                 response = await self.gemini_client.aio.models.generate_content_stream(
                     model=use_model,
@@ -210,6 +221,7 @@ class AIGateway:
                 first_chunk = await iterator.__anext__()
                 
                 if first_chunk.text:
+                    yielded = True
                     yield {
                         "content": first_chunk.text,
                         "model": use_model,
@@ -218,6 +230,7 @@ class AIGateway:
 
                 async for chunk in iterator:
                     if chunk.text:
+                        yielded = True
                         yield {
                             "content": chunk.text,
                             "model": use_model,
@@ -226,6 +239,8 @@ class AIGateway:
                 return
 
             except APIError as e:
+                if yielded:
+                    raise
                 if getattr(e, 'code', 500) in (429, 500, 503) and attempt < max_attempts - 1:
                     # Fast-fail if this is the primary model so we can route to secondary fallback instantly
                     if use_model == self.gemini_model:
@@ -233,7 +248,7 @@ class AIGateway:
                         raise
                         
                     delay = base_delay * (2 ** attempt)
-                    logger.warning(f"Gemini error {getattr(e, 'code', 500)} ({getattr(e, 'message', str(e))}). Retrying in {delay}s... (Attempt {attempt + 1}/{max_attempts})")
+                    logger.warning(f"Gemini error {getattr(e, 'code', 500)} Retrying in {delay}s... (Attempt {attempt + 1}/{max_attempts})")
                     await asyncio.sleep(delay)
                 else:
                     raise

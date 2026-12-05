@@ -37,9 +37,18 @@ interface ChatPanelProps {
 // Returns an array of parsed { type, content, citations, error } objects.
 // Returns null entries for unrecognised / keepalive frames (caller ignores them).
 // ---------------------------------------------------------------------------
+const progressLabels = {
+  searching: 'Searching document evidence',
+  generating: 'Generating response',
+  verifying: 'Verifying citations',
+} as const
+
+type ProgressStage = keyof typeof progressLabels
+
 type SseEvent =
   | { kind: 'chunk'; content: string }
   | { kind: 'citations'; citations: Citation[] }
+  | { kind: 'progress'; stage: ProgressStage }
   | { kind: 'done' }
   | { kind: 'error'; message: string }
 
@@ -75,6 +84,8 @@ function extractSseEvents(buf: string): { events: SseEvent[]; remaining: string 
 
         if (parsed.type === 'citations' && Array.isArray(parsed.citations)) {
           events.push({ kind: 'citations', citations: parsed.citations as Citation[] })
+        } else if (parsed.type === 'progress' && Object.hasOwn(progressLabels, parsed.stage)) {
+          events.push({ kind: 'progress', stage: parsed.stage as ProgressStage })
         } else if (parsed.error) {
           events.push({ kind: 'error', message: String(parsed.error) })
         } else if (parsed.type === 'chunk' || parsed.content !== undefined) {
@@ -87,7 +98,7 @@ function extractSseEvents(buf: string): { events: SseEvent[]; remaining: string 
         // JSON.parse failure on an individual frame is non-fatal.
         // The frame may be incomplete (shouldn't happen because we only process
         // frames past a \n\n boundary, but be defensive).
-        console.warn('[SSE_PARSER] Failed to parse frame:', raw.slice(0, 120))
+        console.warn('[SSE_PARSER] Could not parse response frame')
       }
     }
 
@@ -114,6 +125,9 @@ export function ChatPanel({
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
+  const [progress, setProgress] = useState('Connecting')
+  const streamAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => streamAbort.current?.abort(), [])
   const [autoScroll, setAutoScroll] = useState(true)
   const [answerDepth, setAnswerDepth] = useState<'low' | 'medium' | 'high'>('medium')
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -318,6 +332,11 @@ export function ChatPanel({
         ],
       }))
 
+      const controller = new AbortController()
+      streamAbort.current = controller
+      setProgress('Connecting')
+      const waiting = setTimeout(() => setProgress(current =>
+        current === 'Connecting' ? 'Waiting for the backend to respond' : current), 1800)
       const t_send = performance.now()
       let firstChunkLogged = false
       let assistantContent = ''
@@ -327,6 +346,7 @@ export function ChatPanel({
           `${API_URL}/api/v1/conversations/${currentConvoId}/messages`,
           {
             method: 'POST',
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(100_000)]),
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${accessTokenRef.current}`,
@@ -340,8 +360,7 @@ export function ChatPanel({
         )
 
         if (!response.ok) {
-          const errText = await response.text().catch(() => response.statusText)
-          throw new Error(`Backend returned ${response.status}: ${errText}`)
+          throw new Error(`Backend returned ${response.status}`)
         }
 
         const reader = response.body?.getReader()
@@ -384,6 +403,8 @@ export function ChatPanel({
                 firstChunkLogged = true
               }
               text += event.content
+            } else if (event.kind === 'progress') {
+              setProgress(progressLabels[event.stage])
             } else if (event.kind === 'citations') {
               citations = event.citations
             } else if (event.kind === 'error') {
@@ -417,14 +438,14 @@ export function ChatPanel({
         }
 
         // Fallback fetch if stream produced no content (wait 400ms for backend DB commit)
-        if (assistantContent === '' && currentConvoId) {
+        if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
           await new Promise(r => setTimeout(r, 400))
           await fetchConversationFallback(currentConvoId)
         }
 
         onMessageSent()
       } catch (e) {
-        console.error('[CHAT] stream error', e)
+        if (!controller.signal.aborted) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
 
         setThread(prev => {
           if (prev?.id !== streamConversationId) return prev
@@ -440,11 +461,13 @@ export function ChatPanel({
         })
 
         // Attempt to recover persisted content even after a client-side error
-        if (assistantContent === '' && currentConvoId) {
+        if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
           await new Promise(r => setTimeout(r, 400))
           await fetchConversationFallback(currentConvoId).catch(() => {})
         }
       } finally {
+        clearTimeout(waiting)
+        streamAbort.current = null
         isStreamingRef.current = false
         setIsStreaming(false)
       }
@@ -525,11 +548,7 @@ export function ChatPanel({
                       <div className="flex-1 whitespace-pre-wrap break-words">{msg.content.replace(/^[\n\s]+/, '')}</div>
                     </div>
                   ) : msg.content === '' && isStreaming && i === messages.length - 1 ? (
-                    <div className="flex items-center gap-1.5 h-5 text-[#737373]">
-                      <span className="w-1.5 h-1.5 bg-[#737373] rounded-full animate-pulse [animation-delay:-0.3s]"></span>
-                      <span className="w-1.5 h-1.5 bg-[#737373] rounded-full animate-pulse [animation-delay:-0.15s]"></span>
-                      <span className="w-1.5 h-1.5 bg-[#737373] rounded-full animate-pulse"></span>
-                    </div>
+                    <div role="status" className="h-5 text-[#A3A3A3]">{progress}</div>
                   ) : (
                     <div className="prose prose-invert prose-xs max-w-none break-words text-[#E5E5E5] [&_h1]:text-sm [&_h1]:font-semibold [&_h1]:text-white [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:text-white [&_h3]:text-xs [&_h3]:font-medium [&_h3]:text-[#A3A3A3] [&_p]:leading-relaxed [&_code]:font-mono [&_code]:text-[11px] [&_pre]:bg-[#111111] [&_pre]:border [&_pre]:border-[#262626] [&_pre]:rounded-md [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
                       <ReactMarkdown
@@ -613,10 +632,11 @@ export function ChatPanel({
               }
             }}
             disabled={!documentReady || isStreaming}
-            placeholder={!documentReady ? 'Chat is available once the document is ready.' : isStreaming ? 'Verifying response...' : 'Ask a question about this document...'}
+            placeholder={!documentReady ? 'Chat is available once the document is ready.' : isStreaming ? progress : 'Ask a question about this document...'}
             className="flex-1 min-h-[38px] max-h-[140px] resize-none bg-transparent px-2 py-1 text-xs text-[#FFFFFF] placeholder:text-[#737373] focus:outline-none disabled:opacity-50"
             rows={1}
           />
+          {isStreaming && <button type="button" onClick={() => streamAbort.current?.abort()} className="px-2 text-xs underline">Cancel</button>}
           <button
             type="submit"
             disabled={!documentReady || isStreaming || !input.trim()}

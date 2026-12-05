@@ -3,56 +3,23 @@ DocuMind AI — FastAPI Application Entry Point.
 """
 
 import logging
+import time
+from uuid import uuid4
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_v1_router
 from app.core.config import settings
-from app.core.backend_io import blocking_io, close_backend_client
+from app.core.backend_io import backend_client, blocking_io, close_backend_client
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 3. Model availability diagnostics
-    if settings.groq_api_key:
-        try:
-            import groq
-            from app.ai.gateway import gateway
-            client = groq.AsyncGroq(api_key=settings.groq_api_key)
-            models = await client.models.list()
-            available_models = [m.id for m in models.data]
-            logger.info(f"[STARTUP] Groq configured model: {settings.groq_model}")
-            if settings.groq_model not in available_models:
-                fallback_candidate = None
-                if getattr(settings, "groq_fallback_model", None) in available_models:
-                    fallback_candidate = settings.groq_fallback_model
-                else:
-                    for candidate in ["qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]:
-                        if candidate in available_models:
-                            fallback_candidate = candidate
-                            break
-
-                if fallback_candidate:
-                    logger.warning(
-                        f"[STARTUP] Configured Groq model '{settings.groq_model}' is not available. "
-                        f"Auto-switching Groq model to '{fallback_candidate}'."
-                    )
-                    gateway.groq_model = fallback_candidate
-                else:
-                    logger.warning(
-                        f"[STARTUP] Configured Groq model '{settings.groq_model}' and fallbacks are not available "
-                        f"for this API key. Available models: {available_models}. "
-                        "Disabling Groq to prevent 404 errors; defaulting to Gemini fallback."
-                    )
-                    gateway.groq_api_key = None
-            else:
-                logger.info(f"[STARTUP] Groq model '{settings.groq_model}' is available.")
-        except Exception as e:
-            logger.error(f"[STARTUP] Failed to verify Groq model availability: {e}")
+    logger.info("startup.ready")
 
     try:
         yield
@@ -69,6 +36,24 @@ app = FastAPI(
     openapi_url="/openapi.json",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def measure_request(request: Request, call_next):
+    request_id = uuid4().hex
+    started = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        logger.info(
+            "http.response request_id=%s method=%s route=%s status=%d response_ms=%.1f",
+            request_id, request.method, route, status, (time.perf_counter() - started) * 1000,
+        )
+
 
 # ---------------------------------------------------------------------------
 # CORS
@@ -101,13 +86,15 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "version": settings.app_version}
 
 
-@app.get("/ready", tags=["health"], summary="Readiness probe")
-async def ready() -> dict[str, str]:
-    """
-    Readiness check.
+def check_database() -> None:
+    backend_client().table("profiles").select("id").limit(0).execute()
 
-    Returns 200 when the application is ready to serve requests.
-    Detailed infrastructure checks (database, Qdrant) will be added
-    during the infrastructure implementation phase.
-    """
+
+@app.get("/ready", tags=["health"], summary="Database readiness probe")
+async def ready() -> dict[str, str]:
+    try:
+        await blocking_io(check_database)
+    except Exception as error:
+        logger.warning("readiness.database_unavailable error_type=%s", type(error).__name__)
+        raise HTTPException(503, "Database is temporarily unavailable.") from None
     return {"status": "ready", "version": settings.app_version}

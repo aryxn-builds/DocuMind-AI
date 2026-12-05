@@ -140,8 +140,8 @@ async def send_message_stream(
         first_sse = True
         try:
             async for data_item in rag_service.stream_chat(user_id, conversation_id, request, convo):
-                if first_sse:
-                    logger.info(f"[PERF_CHAT] first_sse_sent_ms={int((time.perf_counter() - t_start) * 1000)}")
+                if first_sse and data_item.get("type") == "chunk":
+                    logger.info(f"[PERF_CHAT] first_validated_content_ms={int((time.perf_counter() - t_start) * 1000)}")
                     first_sse = False
                 data = json.dumps(data_item)
                 yield f"data: {data}\n\n"

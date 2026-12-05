@@ -241,7 +241,7 @@ async def test_no_verified_evidence_does_not_call_gateway(
         "Verified document evidence is temporarily unavailable." if dependency_failure
         else "I couldn't find verified evidence in the provided documents."
     )
-    assert events == [{"type": "chunk", "content": expected}]
+    assert events == [{"type": "progress", "stage": "searching"}, {"type": "chunk", "content": expected}]
     mock_gateway.stream_chat.assert_not_called()
     mock_message_repo.persist_verified_answer.assert_not_called()
 

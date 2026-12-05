@@ -4,10 +4,15 @@ import { useState, useCallback, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChatHistorySidebar } from './ChatHistorySidebar'
 import { ChatPanel } from './ChatPanel'
-import { DocumentViewer } from './DocumentViewer'
+import dynamic from 'next/dynamic'
+
 import { ArrowLeft, FileText } from 'lucide-react'
 import Link from 'next/link'
 import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
+
+const DocumentViewer = dynamic(() => import('./DocumentViewer').then(module => module.DocumentViewer), {
+  loading: () => <p className="p-6 text-sm text-zinc-500">Loading document preview...</p>,
+})
 
 // Imported type shared with ChatHistorySidebar
 export type Conversation = {

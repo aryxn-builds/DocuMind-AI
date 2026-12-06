@@ -54,7 +54,12 @@ class QueryRouter:
                 return QueryAnalysis(intent=QueryIntent.MULTI_PAGE_QUERY, page_numbers=page_numbers)
 
         # Check for broad/summary intent if no pages specified
-        if re.search(r'\b(summarize|overview|entire|main points|tl;dr)\b', query, re.IGNORECASE):
+        document_reference = r"(?:(?:the|this|that|whole|entire)\s+)*(?:document|pdf|file|report)"
+        overview_request = re.fullmatch(
+            rf"(?:please\s+)?(?:(?:tell me about|explain|describe|give me (?:a )?summary of)\s+{document_reference}|what is\s+{document_reference}\s+about)(?:\s+please)?[.!?]*",
+            query.strip(), re.IGNORECASE,
+        )
+        if overview_request or re.search(r'\b(summarize|overview|entire|main points|tl;dr)\b', query, re.IGNORECASE):
             return QueryAnalysis(intent=QueryIntent.DOCUMENT_SUMMARY, is_broad=True)
                 
         # Default fallback

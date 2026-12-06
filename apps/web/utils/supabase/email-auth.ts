@@ -1,3 +1,5 @@
+import type { AuthError } from '@supabase/supabase-js'
+
 const configuredSite = process.env.DOCUMIND_AUTH_SITE_URL
 export const publicDemoAvailable = process.env.DOCUMIND_PUBLIC_DEMO === 'true'
 export const signupAvailable =
@@ -28,4 +30,29 @@ export function captchaToken(formData: FormData) {
 export function newPassword(formData: FormData) {
   const value = formData.get('password')
   return typeof value === 'string' && value.length >= minimumPasswordLength && value.length <= 128 ? value : null
+}
+
+type EmailAuthOperation = 'signup' | 'resend' | 'recovery'
+
+export function emailAuthFeedback(operation: EmailAuthOperation, error: AuthError | null) {
+  if (!error) return 'message=requested'
+
+  const code = error.code && /^[a-z][a-z0-9_]{0,63}$/.test(error.code)
+    ? error.code
+    : 'unknown'
+  console.warn('auth.email_request_failed', { operation, code, status: error.status })
+
+  switch (code) {
+    case 'captcha_failed':
+      return 'error=captcha'
+    case 'signup_disabled':
+    case 'email_provider_disabled':
+      return 'error=unavailable'
+    case 'over_request_rate_limit':
+      return 'error=rate-limit'
+    default:
+      // Delivery, address-specific throttles and identity errors can reveal account
+      // state. Match the response used when Auth accepts the request.
+      return 'message=requested'
+  }
 }

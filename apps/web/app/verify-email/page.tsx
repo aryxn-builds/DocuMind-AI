@@ -13,7 +13,10 @@ export default async function VerifyEmailPage({ searchParams }: {
       <h1 className="text-2xl font-semibold">Resend verification email</h1>
       {error === 'expired' && <p role="alert">This verification link is invalid or expired.</p>}
       {error === 'invalid' && <p role="alert">Enter a valid email and complete the verification challenge.</p>}
-      {message === 'check-email' && <p role="status">If verification is pending, we’ll send a new link.</p>}
+      {error === 'captcha' && <p role="alert">Complete the verification challenge and try again.</p>}
+      {error === 'rate-limit' && <p role="alert">Too many attempts. Wait a few minutes, then try again.</p>}
+      {error === 'unavailable' && <p role="alert">Verification email is currently unavailable. Try again later.</p>}
+      {message === 'requested' && <p role="status">If verification is pending, a link may arrive by email. If no link arrives, check your address and spam folder, then try again later.</p>}
       {signupAvailable ? (
         <form action={resendVerification} className="flex flex-col gap-4">
           <label className="flex flex-col gap-2">Email

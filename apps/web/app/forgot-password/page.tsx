@@ -37,6 +37,9 @@ export default async function ForgotPasswordPage({
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
             {error === 'expired' && <p role="alert">This reset link is invalid or expired.</p>}
             {error === 'captcha' && <p role="alert">Complete the verification challenge and try again.</p>}
+            {error === 'invalid' && <p role="alert">Enter a valid email address and try again.</p>}
+            {error === 'rate-limit' && <p role="alert">Too many attempts. Wait a few minutes, then try again.</p>}
+            {error === 'unavailable' && <p role="alert">Password recovery is currently unavailable. Try again later.</p>}
             <form action={forgotPassword} className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label
@@ -55,9 +58,9 @@ export default async function ForgotPasswordPage({
                 />
               </div>
 
-              {message && (
-                <div className="rounded-lg bg-green-50 dark:bg-green-950/50 p-3 text-sm font-medium text-green-700 dark:text-green-400 border border-green-200 dark:border-green-900/50">
-                  If that email can receive a reset link, it will arrive shortly.
+              {message === 'requested' && (
+                <div role="status" className="rounded-lg bg-blue-50 dark:bg-blue-950/50 p-3 text-sm text-blue-800 dark:text-blue-200">
+                  If password recovery is available for this address, a link may arrive by email. If no link arrives, check your address and spam folder, then try again later.
                 </div>
               )}
 

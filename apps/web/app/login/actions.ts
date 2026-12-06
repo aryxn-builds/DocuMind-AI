@@ -8,6 +8,7 @@ import {
   authOrigin,
   captchaRequired,
   captchaToken,
+  emailAuthFeedback,
   newPassword,
   readEmail,
   recoveryCookie,
@@ -46,7 +47,7 @@ export async function signup(formData: FormData) {
     redirect('/signup?error=invalid')
   }
   const supabase = await createClient()
-  const { data } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email, password,
     options: {
       captchaToken: token,
@@ -55,8 +56,8 @@ export async function signup(formData: FormData) {
     },
   })
   // Public registration requires an independently verified address.
-  if (data.session) await supabase.auth.signOut({ scope: 'local' })
-  redirect('/signup?message=check-email')
+  if (!error && data.session) await supabase.auth.signOut({ scope: 'local' })
+  redirect('/signup?' + emailAuthFeedback('signup', error))
 }
 
 export async function resendVerification(formData: FormData) {
@@ -65,11 +66,11 @@ export async function resendVerification(formData: FormData) {
   const token = captchaToken(formData)
   if (!email || !token) redirect('/verify-email?error=invalid')
   const supabase = await createClient()
-  await supabase.auth.resend({
+  const { error } = await supabase.auth.resend({
     type: 'signup', email,
     options: { captchaToken: token, emailRedirectTo: authOrigin() + '/auth/callback' },
   })
-  redirect('/verify-email?message=check-email')
+  redirect('/verify-email?' + emailAuthFeedback('resend', error))
 }
 
 export async function signout() {
@@ -84,14 +85,13 @@ export async function forgotPassword(formData: FormData) {
   const email = readEmail(formData)
   const token = captchaToken(formData)
   if (captchaRequired && !token) redirect('/forgot-password?error=captcha')
-  if (!email) redirect('/forgot-password?message=check-email')
+  if (!email) redirect('/forgot-password?error=invalid')
   const supabase = await createClient()
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
     captchaToken: token,
     redirectTo: authOrigin() + '/auth/callback?next=/reset-password',
   })
-  if (error?.code === 'captcha_failed') redirect('/forgot-password?error=captcha')
-  redirect('/forgot-password?message=check-email')
+  redirect('/forgot-password?' + emailAuthFeedback('recovery', error))
 }
 
 export async function resetPassword(formData: FormData) {

@@ -50,7 +50,8 @@ def sanitize_filename(filename: str) -> str:
 
 
 def ingestion_available() -> bool:
-    if settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled:
+    if (not settings.allow_legacy_model_pipeline
+            or settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled):
         return False
     try:
         return job_repository.worker_available()

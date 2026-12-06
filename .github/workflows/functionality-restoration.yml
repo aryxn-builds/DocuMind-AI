@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - run: npm ci --no-fund
       - run: npm audit --omit=dev --audit-level=high
-      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/AuthChallenge.tsx app/dashboard app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
+      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/AuthChallenge.tsx components/PublicDemo*.tsx app/dashboard app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
       - run: npm run build
   scan:
     needs: frontend
@@ -161,13 +161,14 @@ jobs:
           PY
           docker buildx build --load --platform linux/amd64 --target qualification \
             --tag documind-auth:test "$RUNNER_TEMP/source/apps/api"
-          docker run --rm --network none -e DEBUG=false \
+          docker run --rm --network none -e DEBUG=false -e ALLOW_LEGACY_MODEL_PIPELINE=true \
             --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests,target=/tmp/documind-tests,readonly" \
             documind-auth:test -m pytest -q -p no:cacheprovider \
               /tmp/documind-tests/api/test_conversation_hotfix.py \
               /tmp/documind-tests/api/test_qdrant_recovery_guard.py \
               /tmp/documind-tests/api/test_emergency_data_integrity.py \
               /tmp/documind-tests/api/test_ingestion_registration.py \
+              /tmp/documind-tests/api/test_public_demo_boundary.py \
               /tmp/documind-tests/services/test_answer_format.py \
               /tmp/documind-tests/services/test_rag_security.py \
               /tmp/documind-tests/services/test_quota_service.py \

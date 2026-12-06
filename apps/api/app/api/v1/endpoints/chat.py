@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 
+from app.core.config import settings
 from app.core.security import get_current_user
 from app.repositories import citation_repository, conversation_repository, document_repository, message_repository
 from app.schemas.chat import (
@@ -23,6 +24,11 @@ from app.services.retrieval_service import EvidenceUnavailable, retrieval_servic
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def require_legacy_model_pipeline() -> None:
+    if not settings.allow_legacy_model_pipeline:
+        raise HTTPException(503, "Private document search and chat are unavailable during the public demo.")
 
 
 def require_owned_document(document_id: uuid.UUID, user_id: str) -> None:
@@ -103,6 +109,7 @@ def semantic_search(
     request: SearchRequest,
     user_id: str = Depends(get_current_user)
 ):
+    require_legacy_model_pipeline()
     admit_request("search", user_id)
     try:
         return retrieval_service.search(user_id, request)
@@ -118,6 +125,7 @@ async def send_message_stream(
     request: RagRequest,
     user_id: str = Depends(get_current_user)
 ):
+    require_legacy_model_pipeline()
     convo = await run_in_threadpool(conversation_repository.get_conversation_by_id, conversation_id, user_id)
     if not convo:
         raise HTTPException(status_code=404, detail="Conversation not found")

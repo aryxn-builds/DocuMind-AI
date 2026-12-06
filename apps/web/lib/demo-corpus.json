@@ -1,0 +1,21 @@
+{
+  "title": "Harbor Garden Project",
+  "pages": [
+    {
+      "heading": "Trial schedule",
+      "facts": [
+        ["Setup", "Day 1"],
+        ["First check", "Day 7"],
+        ["Final check", "Day 21"]
+      ]
+    },
+    {
+      "heading": "Trial supplies",
+      "facts": [
+        ["Planter boxes", "12"],
+        ["Seed trays", "24"],
+        ["Water per check", "18 litres"]
+      ]
+    }
+  ]
+}

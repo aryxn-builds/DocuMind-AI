@@ -3,10 +3,17 @@ import { signout } from '../login/actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { DocumentDashboard } from '@/components/DocumentDashboard'
+import { PublicDemo } from '@/components/PublicDemo'
+import { publicDemoAvailable } from '@/utils/supabase/email-auth'
 import { LogOut } from 'lucide-react'
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ library?: string | string[] }>
+}) {
   const supabase = await createClient()
+  const query = await searchParams
 
   const {
     data: { user },
@@ -15,6 +22,10 @@ export default async function DashboardPage() {
   if (!user) {
     redirect('/login')
   }
+  if (publicDemoAvailable && !user.email_confirmed_at) {
+    redirect('/verify-email')
+  }
+  const showDemo = publicDemoAvailable && query.library !== '1'
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -48,10 +59,20 @@ export default async function DashboardPage() {
             Dashboard
           </h1>
           <p className="text-base text-zinc-600 dark:text-zinc-400">
-            Upload, manage, and chat with your documents.
+            {showDemo ? 'Explore a sample document and its sources.' : 'Manage your documents.'}
           </p>
         </div>
-        <DocumentDashboard />
+        {showDemo ? (
+          <>
+            <PublicDemo />
+            <Link href="/dashboard?library=1" prefetch={false} className="mt-4 inline-block text-sm underline">My documents</Link>
+          </>
+        ) : (
+          <>
+            {publicDemoAvailable && <Link href="/dashboard" className="mb-4 inline-block text-sm underline">Back to demo</Link>}
+            <DocumentDashboard />
+          </>
+        )}
       </main>
     </div>
   )

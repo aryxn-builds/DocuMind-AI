@@ -124,6 +124,7 @@ class Settings(BaseSettings):
     processing_timeout_seconds: int = Field(default=300, ge=1)
     legacy_ingestion_enabled: bool = False
     ingestion_execution_mode: Literal["dedicated_worker", "disabled"] = "disabled"
+    allow_legacy_model_pipeline: bool = False
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
     ingestion_user_concurrency: int = Field(default=1, ge=1, le=4)
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)

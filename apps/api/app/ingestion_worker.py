@@ -139,6 +139,8 @@ def _stop_child(process: multiprocessing.Process) -> None:
 
 
 def run_worker(stop: threading.Event) -> None:
+    if not settings.allow_legacy_model_pipeline:
+        raise RuntimeError("The legacy model pipeline is disabled.")
     context = multiprocessing.get_context("spawn")
     active: dict[str, ActiveAttempt] = {}
     interval = settings.ingestion_poll_seconds

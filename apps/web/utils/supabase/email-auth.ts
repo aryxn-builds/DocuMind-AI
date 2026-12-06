@@ -1,6 +1,8 @@
 const configuredSite = process.env.DOCUMIND_AUTH_SITE_URL
+export const publicDemoAvailable = process.env.DOCUMIND_PUBLIC_DEMO === 'true'
 export const signupAvailable =
-  process.env.DOCUMIND_PUBLIC_SIGNUP === 'true' && Boolean(configuredSite && process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
+  publicDemoAvailable && process.env.DOCUMIND_PUBLIC_SIGNUP === 'true' &&
+  Boolean(configuredSite && process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
 export const recoveryCookie = 'documind-recovery'
 export const minimumPasswordLength = 12
 

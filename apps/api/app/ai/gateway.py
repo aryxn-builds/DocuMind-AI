@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 _GROQ_NO_RETRY_STATUS = {400, 401, 403, 422}
 
 
+class GenerationTruncated(RuntimeError):
+    """The provider stopped before completing its answer."""
+
+
 class AIGateway:
     """
     Provider-agnostic AI Gateway.
@@ -30,6 +34,7 @@ class AIGateway:
     _groq_permanently_failed = False
 
     def __init__(self):
+        self._retry_after = 0.0
         self.groq_api_key = settings.groq_api_key
         self.gemini_api_key = settings.gemini_api_key
 
@@ -45,6 +50,18 @@ class AIGateway:
 
     @observe(name="ai_gateway.stream_chat", capture_input=False, capture_output=False)
     async def stream_chat(self, messages: list[dict[str, Any]]) -> AsyncGenerator[dict[str, Any], None]:
+        if time.monotonic() < self._retry_after:
+            raise RuntimeError("Generation is temporarily unavailable.")
+        try:
+            async for token in self._stream_available(messages):
+                yield token
+        except Exception as error:
+            status = getattr(error, "status_code", None) or getattr(error, "code", None)
+            if status in (401, 403, 404, 429, 500, 502, 503, 504) or type(error) is RuntimeError:
+                self._retry_after = time.monotonic() + 15
+            raise
+
+    async def _stream_available(self, messages: list[dict[str, Any]]) -> AsyncGenerator[dict[str, Any], None]:
         start_time = time.perf_counter()
         ttft_ms = None
         
@@ -53,6 +70,7 @@ class AIGateway:
             t_ttft = ttft_ms if ttft_ms is not None else 0
             logger.info(f"[PERF_CHAT] provider={provider} ttft_ms={t_ttft} llm_total_ms={total_ms} fallback={fallback} error={error}")
 
+        last_error = None
         if self.groq_api_key and not self.__class__._groq_permanently_failed:
             try:
                 logger.info(f"Attempting primary LLM provider (Groq: {self.groq_model})")
@@ -67,6 +85,7 @@ class AIGateway:
                     return
                 logger.warning(f"Groq primary model ({self.groq_model}) returned 0 tokens. Falling back.")
             except GroqAPIStatusError as e:
+                last_error = e
                 if yielded_any:
                     raise
                 status_code = getattr(e, 'status_code', 500)
@@ -77,7 +96,7 @@ class AIGateway:
                 else:
                     logger.warning(f"Groq primary model ({self.groq_model}) failed ({status_code})")
             except Exception as e:
-                if yielded_any:
+                if yielded_any or isinstance(e, GenerationTruncated):
                     raise
                 logger.warning("generation.groq_failed error_type=%s", type(e).__name__)
 
@@ -95,6 +114,7 @@ class AIGateway:
                         return
                     logger.warning(f"Groq secondary model ({self.groq_fallback_model}) returned 0 tokens. Falling back.")
                 except GroqAPIStatusError as e:
+                    last_error = e
                     if yielded_any:
                         raise
                     status_code = getattr(e, 'status_code', 500)
@@ -104,7 +124,7 @@ class AIGateway:
                         raise
                     logger.warning(f"Groq secondary model failed ({status_code})")
                 except Exception as e:
-                    if yielded_any:
+                    if yielded_any or isinstance(e, GenerationTruncated):
                         raise
                     logger.warning("generation.groq_fallback_failed error_type=%s", type(e).__name__)
 
@@ -123,7 +143,8 @@ class AIGateway:
                     return
                 logger.warning(f"Primary Gemini model ({self.gemini_model}) returned 0 tokens. Falling back.")
             except Exception as e:
-                if yielded_any:
+                last_error = e
+                if yielded_any or isinstance(e, GenerationTruncated):
                     raise
                 logger.warning("generation.gemini_failed error_type=%s", type(e).__name__)
                 
@@ -142,10 +163,15 @@ class AIGateway:
                             await _log_perf("gemini_secondary", fallback=True)
                             return
                     except Exception as secondary_err:
+                        last_error = secondary_err
+                        if yielded_any or isinstance(secondary_err, GenerationTruncated):
+                            raise
                         logger.warning("generation.gemini_fallback_failed error_type=%s", type(secondary_err).__name__)
                         await _log_perf("gemini_secondary", error="fallback_failed", fallback=True)
 
         await _log_perf("none", error="all_failed")
+        if last_error is not None and (getattr(last_error, "status_code", None) or getattr(last_error, "code", None)):
+            raise last_error
         raise RuntimeError("No LLM providers available or all providers failed.")
 
     async def _stream_groq(self, messages: list[dict[str, Any]], model: str = None) -> AsyncGenerator[dict[str, Any], None]:
@@ -168,6 +194,10 @@ class AIGateway:
             stream=True
         )
         async for chunk in stream:
+            if not chunk.choices:
+                continue
+            if chunk.choices[0].finish_reason == "length":
+                raise GenerationTruncated()
             content = chunk.choices[0].delta.content
             if content:
                 yield {
@@ -219,6 +249,8 @@ class AIGateway:
 
                 iterator = response.__aiter__()
                 first_chunk = await iterator.__anext__()
+                if any(candidate.finish_reason == "MAX_TOKENS" for candidate in first_chunk.candidates or []):
+                    raise GenerationTruncated()
                 
                 if first_chunk.text:
                     yielded = True
@@ -229,6 +261,8 @@ class AIGateway:
                     }
 
                 async for chunk in iterator:
+                    if any(candidate.finish_reason == "MAX_TOKENS" for candidate in chunk.candidates or []):
+                        raise GenerationTruncated()
                     if chunk.text:
                         yielded = True
                         yield {

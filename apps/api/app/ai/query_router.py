@@ -59,7 +59,15 @@ class QueryRouter:
             rf"(?:please\s+)?(?:(?:tell me about|explain|describe|give me (?:a )?summary of)\s+{document_reference}|what is\s+{document_reference}\s+about)(?:\s+please)?[.!?]*",
             query.strip(), re.IGNORECASE,
         )
-        if overview_request or re.search(r'\b(summarize|overview|entire|main points|tl;dr)\b', query, re.IGNORECASE):
+        hinglish_overview = re.fullmatch(
+            r"(?:yeh? (?:document|pdf|report) kis baare (?:mein|me) hai|"
+            r"(?:is|iss) (?:document|pdf|report) ke baare (?:mein|me) batao)[.!?]*",
+            query.strip(), re.IGNORECASE,
+        )
+        if overview_request or hinglish_overview or re.search(
+            r'\b(sum{1,2}ari[sz]e|overview|entire|main points|tl;dr)\b',
+            query, re.IGNORECASE,
+        ):
             return QueryAnalysis(intent=QueryIntent.DOCUMENT_SUMMARY, is_broad=True)
                 
         # Default fallback

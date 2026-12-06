@@ -124,6 +124,9 @@ export function ChatPanel({
   const [thread, setThread] = useState<{ id: string; messages: Message[] }>()
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
   const [input, setInput] = useState('')
+  const [composerError, setComposerError] = useState('')
+  const [historyFailure, setHistoryFailure] = useState<string | null>(null)
+  const [historyAttempt, setHistoryAttempt] = useState(0)
   const [isStreaming, setIsStreaming] = useState(false)
   const [progress, setProgress] = useState('Connecting')
   const streamAbort = useRef<AbortController | null>(null)
@@ -191,7 +194,7 @@ export function ChatPanel({
       try {
         const res = await fetch(`${API_URL}/api/v1/conversations/${activeConversationId}`, {
           headers: { Authorization: `Bearer ${accessTokenRef.current}` },
-          signal: abortController.signal,
+          signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(30_000)]),
         })
 
         if (res.ok) {
@@ -215,11 +218,14 @@ export function ChatPanel({
 
           loadedConversationIdRef.current = activeConversationId
           setThread({ id: activeConversationId, messages: data.messages || [] })
+          setHistoryFailure(null)
+        } else if (!abortController.signal.aborted) {
+          setHistoryFailure(activeConversationId)
         }
       } catch (e: unknown) {
         const err = e as { name?: string }
-        if (err?.name !== 'AbortError') {
-          console.error('[CHAT_HISTORY] fetch_conversation_error', e)
+        if (!abortController.signal.aborted && err?.name !== 'AbortError') {
+          setHistoryFailure(activeConversationId)
         }
       }
     }
@@ -229,26 +235,28 @@ export function ChatPanel({
     return () => {
       abortController.abort()
     }
-  }, [activeConversationId, API_URL])
+  }, [activeConversationId, API_URL, historyAttempt])
 
   // ---------------------------------------------------------------------------
   // Fallback: fetch persisted messages after stream ends with no content.
   // This is a safety net only — the normal path is streaming content directly.
   // ---------------------------------------------------------------------------
   const fetchConversationFallback = useCallback(
-    async (conversationId: string) => {
+    async (conversationId: string, question: string) => {
       console.log(
         '[CHAT_FALLBACK] stream produced no content — fetching persisted messages ' +
           `conversation_id=${conversationId}`
       )
       try {
         const res = await fetch(`${API_URL}/api/v1/conversations/${conversationId}`, {
+          signal: AbortSignal.timeout(15_000),
           headers: { Authorization: `Bearer ${accessTokenRef.current}` },
         })
         if (res.ok) {
           const data = await res.json()
           const msgs: Message[] = data.messages || []
-          if (msgs.length > 0) {
+          if (msgs.at(-1)?.role === 'assistant' && msgs.at(-1)?.content.trim()
+              && msgs.at(-2)?.role === 'user' && msgs.at(-2)?.content === question) {
             setThread(prev => {
               if (prev?.id !== conversationId) return prev
               // Safety guard: only replace if we don't already have an assistant response with content
@@ -279,12 +287,19 @@ export function ChatPanel({
       if (!documentReady || !input.trim() || isStreamingRef.current) return
 
       let currentConvoId = activeConversationId
+      isStreamingRef.current = true
+      setIsStreaming(true)
+      setComposerError('')
+      setProgress('Connecting')
+      const controller = new AbortController()
+      streamAbort.current = controller
 
       // ----- Create conversation if first message in a new chat -----
       if (!currentConvoId) {
         try {
           const res = await fetch(`${API_URL}/api/v1/conversations`, {
             method: 'POST',
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${accessTokenRef.current}`,
@@ -296,25 +311,24 @@ export function ChatPanel({
           })
           if (res.ok) {
             const data = await res.json()
+            if (typeof data.id !== 'string' || !data.id) throw new Error('Conversation unavailable')
             currentConvoId = data.id
             // Mark this conversation as already loaded locally so the subsequent activeConversationId
             // update does not trigger a stale fetchConversation() request.
             loadedConversationIdRef.current = data.id
-            isStreamingRef.current = true
-            setIsStreaming(true)
             onConversationCreated(data.id)
           } else {
-            console.error('[CHAT] failed to create conversation', res.status)
-            return
+            throw new Error('Conversation unavailable')
           }
-        } catch (err) {
-          console.error('[CHAT] failed to create conversation', err)
+        } catch {
+          setComposerError(controller.signal.aborted ? 'Request cancelled.' : 'Could not start the conversation. Your question is saved here. Try sending it again.')
+          isStreamingRef.current = false
+          setIsStreaming(false)
+          streamAbort.current = null
           return
         }
       } else {
         loadedConversationIdRef.current = currentConvoId
-        isStreamingRef.current = true
-        setIsStreaming(true)
       }
 
       if (!currentConvoId) return
@@ -332,8 +346,6 @@ export function ChatPanel({
         ],
       }))
 
-      const controller = new AbortController()
-      streamAbort.current = controller
       setProgress('Connecting')
       const waiting = setTimeout(() => setProgress(current =>
         current === 'Connecting' ? 'Waiting for the backend to respond' : current), 1800)
@@ -437,16 +449,23 @@ export function ChatPanel({
           }
         }
 
-        // Fallback fetch if stream produced no content (wait 400ms for backend DB commit)
+        // The server persists a verified answer before it sends text.
         if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
-          await new Promise(r => setTimeout(r, 400))
-          await fetchConversationFallback(currentConvoId)
+          await fetchConversationFallback(currentConvoId, userMessage)
+          setThread(prev => {
+            if (prev?.id !== streamConversationId || prev.messages.at(-1)?.content.trim()) return prev
+            return { id: prev.id, messages: [...prev.messages.slice(0, -1),
+              { role: 'assistant', content: 'No answer arrived. Please send your question again.' }] }
+          })
         }
 
         onMessageSent()
       } catch (e) {
         if (!controller.signal.aborted) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
 
+        if (!controller.signal.aborted && assistantContent === '') {
+          await fetchConversationFallback(streamConversationId, userMessage)
+        }
         setThread(prev => {
           if (prev?.id !== streamConversationId) return prev
           const next = [...prev.messages]
@@ -460,11 +479,6 @@ export function ChatPanel({
           return { id: streamConversationId, messages: next }
         })
 
-        // Attempt to recover persisted content even after a client-side error
-        if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
-          await new Promise(r => setTimeout(r, 400))
-          await fetchConversationFallback(currentConvoId).catch(() => {})
-        }
       } finally {
         clearTimeout(waiting)
         streamAbort.current = null
@@ -618,6 +632,13 @@ export function ChatPanel({
 
       {/* Composer (Input Area) */}
       <div className="shrink-0 p-3.5 bg-[#0A0A0A] border-t border-[#262626]">
+        {historyFailure && historyFailure === activeConversationId && (
+          <p role="alert" className="mb-2 text-xs text-white">
+            Conversation history could not load.{' '}
+            <button type="button" className="underline" onClick={() => setHistoryAttempt(value => value + 1)}>Retry</button>
+          </p>
+        )}
+        {composerError && <p role="alert" className="mb-2 text-xs text-white">{composerError}</p>}
         <form
           onSubmit={handleSubmit}
           className="relative flex items-end gap-2 bg-[#111111] border border-[#262626] rounded-lg p-2 focus-within:border-[#404040] transition-colors"

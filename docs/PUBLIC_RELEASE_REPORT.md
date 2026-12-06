@@ -1,5 +1,19 @@
 # Public release qualification
 
+## December 6 functional recovery
+
+PR 1 merged at `4957694190f6ae21f79a8674420e1aceebfaab1d`. The original natural-language overview query previously took the specific-query route. Separately, generation and citation failures shared a system response that presented the first 350 characters of one chunk. Historical logs cannot identify which failure affected the user's document.
+
+The recovery changes sample section anchors and spaced chunks for a single authorized document, including legacy records without section headings. Selection reads at most the first and last 512 chunk descriptors. Extremely long documents may have unsampled middle sections. Physical pages and database generation checks survive selection. Scoped overviews skip query embedding. Factual and page queries retain tenant-filtered vector search. Explicit source numbers can be normalized deterministically. Invalid or missing citations yield labelled evidence only. Provider failure and incomplete output yield a service message. Neither case qualifies as a generated answer. Revert the recovery changes as a unit to restore the previous scoped retrieval and chat UI.
+
+First-message creation now locks the composer immediately and preserves the draft after a failed request. History reads have deadlines and a retry control. The server persists before streaming, allowing the client to remove two fixed 400 ms delays from the empty-response recovery path.
+
+Local CPU benchmark over the repository's 20 synthetic PDFs and 50 queries used BGE-small-en-v1.5 ONNX, 4 intra-op threads and cosine ranking over 209 passages. Expected-document hits at ranks 1 and 5 respectively were 29/30 and 30/30 for factual, 6/6 and 6/6 for table and 9/9 and 9/9 for analytical questions. Five out-of-scope questions have no expected document. This benchmark does not score abstention or generated answers. Across all queries, warm embedding plus ranking p50/p95 were 15.59/27.81 ms.
+
+Production Edge login/recovery form visibility took 2,721 ms on the first desktop navigation, then 609/541 ms. Mobile-sized Edge took 641/523/427 ms. No page exceptions or horizontal overflow were observed across six loads. Interactive CAPTCHA completion and authenticated workspace acceptance require a signed-in browser. Production Auth still required CAPTCHA and email confirmation, the alias had zero records, the original account was confirmed, and the worker admission RPC returned false. No test used the private PDF with an external model.
+
+Hosted vector verification used two synthetic owner IDs, documents and markers in a dedicated temporary collection on the existing Qdrant cluster. The recovery retrieval code returned only the expected owner marker and rejected the other document for each owner. The two measurements were 345.95 and 340.66 ms, including the foreign-scope check. Both exceeded 300 ms. Relational authorization and query vectors were fixture inputs. The collection was removed and absence verified. Browser component tests in desktop and mobile-sized Edge exercised duplicate Send, failed creation, draft retention, retry, Markdown rendering and physical page navigation. On production recovery, Edge observed HTTP 200 for the Turnstile SDK and navigation of a Cloudflare challenge frame. A human solve and delivery were not observed.
+
 ## Release decision
 
 Public registration and private processing have separate gates. Production signup stays closed until the exact-address canary proves external confirmation, resend, recovery, session behavior, and profile creation, and the deployed API keeps ineligible inference inaccessible to new users. The production worker heartbeat was absent during this review. Private upload, OCR, indexing, and generation still need an eligible end-to-end pipeline and an available worker.

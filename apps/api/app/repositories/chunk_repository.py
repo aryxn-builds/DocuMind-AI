@@ -10,6 +10,32 @@ logger = logging.getLogger(__name__)
 
 TABLE = "document_chunks"
 
+
+def overview_chunk_ids(document_id: str, user_id: str, generation: str | None) -> list[str]:
+    """Select section anchors and spaced chunks from the published generation."""
+    def query():
+        scoped = (_client().table(TABLE)
+                  .select("id,chunk_index,section:position_metadata->section_path")
+                  .eq("document_id", document_id).eq("user_id", user_id))
+        return (scoped.is_("ingestion_generation", "null") if generation is None
+                else scoped.eq("ingestion_generation", generation))
+
+    rows = query().order("chunk_index").order("id").limit(512).execute().data
+    if len(rows) == 512:
+        tail = query().order("chunk_index", desc=True).order("id", desc=True).limit(512).execute().data
+        seen = {row["id"] for row in rows}
+        rows.extend(row for row in reversed(tail) if row["id"] not in seen)
+    if not rows:
+        return []
+    chosen = []
+    for section in ("abstract", "introduction", "objective", "method", "result", "finding", "conclusion"):
+        for row in rows:
+            if section in str(row.get("section") or "").lower():
+                chosen.append(row["id"])
+                break
+    chosen.extend(rows[round(i * (len(rows) - 1) / 8)]["id"] for i in range(9))
+    return list(dict.fromkeys(chosen))
+
 def _client() -> Client:
     return backend_client()
 

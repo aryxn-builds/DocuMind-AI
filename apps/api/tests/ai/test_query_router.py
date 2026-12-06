@@ -44,6 +44,9 @@ def test_general_semantic_query():
     "Please explain the report",
     "describe the file please",
     "give me a summary of the document",
+    "Is PDF ke baare mein batao",
+    "ye report kis baare me hai?",
+    "Sumarize the document in five points.",
 ])
 def test_natural_document_overview_queries(query):
     result = query_router.analyze(query)

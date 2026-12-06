@@ -56,7 +56,7 @@ class RetrievalService:
         return vector
 
 
-    def search(self, user_id: str, request: SearchRequest) -> SearchResponse:
+    def search(self, user_id: str, request: SearchRequest, *, overview: bool = False) -> SearchResponse:
         """
         Executes a semantic search against Qdrant.
         Mandatory user_id filter ensures strict multi-tenant isolation.
@@ -83,6 +83,25 @@ class RetrievalService:
 
         if not authorized_generations:
             return SearchResponse(results=[], query_time_ms=(time.perf_counter() - start_time) * 1000)
+
+        if overview and requested_id and not request.page_numbers:
+            generation = authorized_generations[requested_id]
+            try:
+                ids = chunk_repository.overview_chunk_ids(requested_id, user_id, generation)
+                rows = chunk_repository.get_chunks_by_ids(ids, user_id)
+            except Exception:
+                raise EvidenceUnavailable("Document sections could not be verified.") from None
+            by_id = {row["id"]: row for row in rows}
+            results = [
+                SearchResult(chunk_id=chunk_id, document_id=requested_id,
+                             chunk_type=row["chunk_type"], page_number=row.get("page_number"),
+                             content=row["content_preview"], document_title=row["document"].get("title") or "Document",
+                             relevance_score=0.0)
+                for chunk_id in ids if (row := by_id.get(chunk_id))
+                and row["document_id"] == requested_id and row.get("qdrant_point_id") == chunk_id
+                and row.get("ingestion_generation") == generation and (row.get("content_preview") or "").strip()
+            ]
+            return SearchResponse(results=results, query_time_ms=(time.perf_counter() - start_time) * 1000)
 
         scope_done = time.perf_counter()
         query_vector = self._query_vector(user_id, request.query)

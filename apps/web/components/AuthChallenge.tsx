@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { SubmitButton } from './SubmitButton'
 
 type Turnstile = {
   render: (container: HTMLElement, options: {
@@ -9,7 +10,8 @@ type Turnstile = {
     retry: 'never'
     'refresh-expired': 'manual'
     'refresh-timeout': 'manual'
-    callback: () => void
+    'response-field': false
+    callback: (token: string) => void
     'error-callback': (code: string) => boolean
     'expired-callback': () => void
     'timeout-callback': () => void
@@ -20,7 +22,8 @@ type Turnstile = {
 
 type ChallengeFailure = { message: string; retryable: boolean }
 
-const maxRetries = 2
+const retryDelays = [1_000, 3_000]
+const tokenLifetime = 290_000
 let scriptRequest: Promise<Turnstile> | undefined
 
 function loadTurnstile(): Promise<Turnstile> {
@@ -59,8 +62,11 @@ function describeError(code: string): ChallengeFailure {
   if (code === '110200') {
     return { message: `Verification is unavailable on this hostname${safeCode}.`, retryable: false }
   }
-  if (code === '110100' || code === '110110' || code === '400020' || code === '400070') {
+  if (code === '110100' || code === '110110' || code === '400020' || code === '400021' || code === '400070') {
     return { message: `Verification configuration is unavailable${safeCode}.`, retryable: false }
+  }
+  if (code === '200100') {
+    return { message: `Check your device clock and reload to retry verification${safeCode}.`, retryable: false }
   }
   if (code === '200500') {
     return { message: `The security check could not connect${safeCode}. Check your network or browser content settings.`, retryable: true }
@@ -68,67 +74,139 @@ function describeError(code: string): ChallengeFailure {
   return { message: `The security check did not complete${safeCode}.`, retryable: true }
 }
 
-export function AuthChallenge({ siteKey }: { siteKey?: string }) {
+export function AuthChallenge({
+  siteKey,
+  loadingText,
+  children,
+}: {
+  siteKey?: string
+  loadingText: string
+  children: ReactNode
+}) {
   const container = useRef<HTMLDivElement>(null)
+  const response = useRef<HTMLInputElement>(null)
+  const failures = useRef(0)
   const [attempt, setAttempt] = useState(0)
+  const [ready, setReady] = useState(false)
+  const [retrying, setRetrying] = useState(false)
   const [failure, setFailure] = useState<ChallengeFailure>()
 
   useEffect(() => {
     const mount = container.current
-    if (!siteKey || !mount) return
+    const field = response.current
+    const form = field?.form
+    if (!siteKey || !mount || !field || !form) return
 
     let active = true
-    let removeWidget: (() => void) | undefined
-    const showFailure = (message: string, retryable = true) => {
-      if (active) setFailure({ message, retryable })
+    let usable = true
+    let expiry: number | undefined
+    let retryTimer: number | undefined
+    let widget: string | undefined
+    let provider: Turnstile | undefined
+
+    const restart = () => {
+      setRetrying(false)
+      setAttempt((value) => value + 1)
     }
 
+    const invalidate = () => {
+      usable = false
+      field.value = ''
+      setReady(false)
+      window.clearTimeout(expiry)
+    }
+
+    const fail = (problem: ChallengeFailure) => {
+      if (!active || !usable) return
+      invalidate()
+      setFailure(problem)
+      const delay = problem.retryable ? retryDelays[failures.current] : undefined
+      if (delay !== undefined) {
+        failures.current += 1
+        setRetrying(true)
+        retryTimer = window.setTimeout(restart, delay)
+      }
+    }
+
+    const expire = () => fail({ message: 'Verification expired.', retryable: true })
+
+    const guardSubmit = (event: SubmitEvent) => {
+      if (!usable || !field.value) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      usable = false
+      setReady(false)
+      window.clearTimeout(expiry)
+      // Let the current form submission serialize the token before clearing it.
+      retryTimer = window.setTimeout(() => {
+        field.value = ''
+        restart()
+      }, 0)
+    }
+
+    form.addEventListener('submit', guardSubmit)
     void loadTurnstile().then((turnstile) => {
       if (!active) return
-      const widget = turnstile.render(mount, {
+      provider = turnstile
+      widget = turnstile.render(mount, {
         sitekey: siteKey,
         theme: 'auto',
         retry: 'never',
         'refresh-expired': 'manual',
         'refresh-timeout': 'manual',
-        callback: () => { if (active) setFailure(undefined) },
+        'response-field': false,
+        callback: (token) => {
+          if (!active || !usable || field.value || !token || token.length > 2048) return
+          field.value = token
+          failures.current = 0
+          setFailure(undefined)
+          setReady(true)
+          expiry = window.setTimeout(expire, tokenLifetime)
+        },
         'error-callback': (code) => {
-          const problem = describeError(code)
-          showFailure(problem.message, problem.retryable)
+          fail(describeError(code))
           return true
         },
-        'expired-callback': () => showFailure('Verification expired.'),
-        'timeout-callback': () => showFailure('Verification timed out.'),
-        'unsupported-callback': () => showFailure('Use a current browser to complete verification.', false),
+        'expired-callback': expire,
+        'timeout-callback': () => fail({ message: 'Verification timed out.', retryable: true }),
+        'unsupported-callback': () => fail({ message: 'Use a current browser to complete verification.', retryable: false }),
       })
-      removeWidget = () => turnstile.remove(widget)
-    }).catch(() => showFailure('Verification could not load. Check your connection.'))
+    }).catch(() => fail({ message: 'Verification could not load. Check your connection.', retryable: true }))
 
     return () => {
       active = false
-      removeWidget?.()
+      field.value = ''
+      window.clearTimeout(expiry)
+      window.clearTimeout(retryTimer)
+      form.removeEventListener('submit', guardSubmit)
+      if (provider && widget !== undefined) provider.remove(widget)
     }
   }, [siteKey, attempt])
 
-  if (!siteKey) return null
   return (
     <>
       <div ref={container} />
+      <input ref={response} type="hidden" name="cf-turnstile-response" />
+      {!siteKey && <p role="alert">Verification is currently unavailable.</p>}
       {failure && (
         <div className="space-y-2 text-sm">
-          <p role="alert">{failure.message}{failure.retryable && attempt >= maxRetries ? ' Reload the page to try again.' : ''}</p>
-          {failure.retryable && attempt < maxRetries && (
+          <p role="alert">{failure.message}{retrying ? ' Trying again?' : ''}</p>
+          {failure.retryable && !retrying && (
             <button
               className="underline underline-offset-4"
               type="button"
               onClick={() => {
+                failures.current = 0
                 setFailure(undefined)
-                setAttempt((count) => count + 1)
+                setAttempt((value) => value + 1)
               }}
             >Retry verification</button>
           )}
         </div>
       )}
+      <SubmitButton loadingText={loadingText} disabled={!siteKey || !ready}>{children}</SubmitButton>
     </>
   )
 }

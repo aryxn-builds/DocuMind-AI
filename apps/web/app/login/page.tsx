@@ -2,7 +2,6 @@ import { AuthChallenge } from '@/components/AuthChallenge'
 import Link from 'next/link'
 import { login } from './actions'
 import { ArrowLeft } from 'lucide-react'
-import { SubmitButton } from '@/components/SubmitButton'
 import { PasswordInput } from '@/components/PasswordInput'
 
 export default async function LoginPage({
@@ -90,10 +89,9 @@ export default async function LoginPage({
                 </div>
               )}
 
-              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
-              <SubmitButton loadingText="Signing in...">
+              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Signing in...">
                 Sign In
-              </SubmitButton>
+              </AuthChallenge>
             </form>
 
             <p className="mt-4 text-center text-sm"><Link className="underline" href="/verify-email">Resend verification email</Link></p>

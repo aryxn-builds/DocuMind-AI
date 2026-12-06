@@ -2,7 +2,6 @@ import { AuthChallenge } from '@/components/AuthChallenge'
 import Link from 'next/link'
 import { forgotPassword } from '../login/actions'
 import { ArrowLeft } from 'lucide-react'
-import { SubmitButton } from '@/components/SubmitButton'
 
 export default async function ForgotPasswordPage({
   searchParams,
@@ -64,10 +63,9 @@ export default async function ForgotPasswordPage({
                 </div>
               )}
 
-              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
-              <SubmitButton loadingText="Sending link...">
+              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Sending link...">
                 Send Reset Link
-              </SubmitButton>
+              </AuthChallenge>
             </form>
           </div>
         </div>

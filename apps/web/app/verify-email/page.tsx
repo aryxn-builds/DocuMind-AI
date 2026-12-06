@@ -1,7 +1,6 @@
 import Link from 'next/link'
 import { resendVerification } from '../login/actions'
 import { AuthChallenge } from '@/components/AuthChallenge'
-import { SubmitButton } from '@/components/SubmitButton'
 import { signupAvailable } from '@/utils/supabase/email-auth'
 
 export default async function VerifyEmailPage({ searchParams }: {
@@ -22,8 +21,7 @@ export default async function VerifyEmailPage({ searchParams }: {
           <label className="flex flex-col gap-2">Email
             <input className="rounded-md border border-zinc-400 p-2" name="email" type="email" required maxLength={254} autoComplete="email" />
           </label>
-          <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} />
-          <SubmitButton loadingText="Requesting link…">Resend link</SubmitButton>
+          <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Requesting link…">Resend link</AuthChallenge>
         </form>
       ) : <p>Public email verification is currently unavailable.</p>}
       <Link className="underline" href="/login">Back to sign in</Link>

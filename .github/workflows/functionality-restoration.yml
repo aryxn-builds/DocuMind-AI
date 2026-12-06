@@ -165,6 +165,7 @@ jobs:
             --mount "type=bind,source=$RUNNER_TEMP/source/apps/api/tests,target=/tmp/documind-tests,readonly" \
             documind-auth:test -m pytest -q -p no:cacheprovider \
               /tmp/documind-tests/api/test_conversation_hotfix.py \
+              /tmp/documind-tests/api/test_browser_cors.py \
               /tmp/documind-tests/api/test_qdrant_recovery_guard.py \
               /tmp/documind-tests/api/test_emergency_data_integrity.py \
               /tmp/documind-tests/api/test_ingestion_registration.py \

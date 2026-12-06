@@ -136,7 +136,7 @@ def ready_vector_generations(user_id: str, document_id: uuid.UUID | None) -> lis
     rows = []
     offset = 0
     while True:
-        query = (client.table(TABLE).select("id,ingestion_generation")
+        query = (client.table(TABLE).select("id,user_id,file_path,ingestion_generation")
                  .eq("user_id", user_id).eq("status", "ready").order("id"))
         if document_id is not None:
             return query.eq("id", str(document_id)).limit(1).execute().data

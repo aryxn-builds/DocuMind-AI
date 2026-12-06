@@ -17,8 +17,9 @@ from qdrant_client.http import models as qmodels
 from app.ai.embedding_service import EmbeddingService
 from app.ai.qdrant_service import QdrantService
 from app.core.config import settings
-from app.repositories import chunk_repository
+from app.repositories import chunk_repository, document_repository
 from app.schemas.chat import SearchRequest, SearchResponse, SearchResult
+from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,28 @@ class RetrievalService:
         """
         start_time = time.perf_counter()
 
-        # 1. Embed the query
+        try:
+            ready_documents = document_repository.ready_vector_generations(user_id, request.document_id)
+        except Exception as exc:
+            logger.warning("retrieval.scope_validation_failed error_type=%s", type(exc).__name__)
+            raise EvidenceUnavailable("Document evidence is temporarily unavailable.") from None
+
+        authorized_generations = {}
+        requested_id = str(request.document_id) if request.document_id is not None else None
+        for document in ready_documents:
+            document_id = str(document.get("id"))
+            if requested_id is not None and document_id != requested_id:
+                continue
+            try:
+                require_owned_document_path(document, user_id=user_id, document_id=document_id)
+            except InvalidStoragePath:
+                continue
+            authorized_generations[document_id] = document.get("ingestion_generation")
+
+        if not authorized_generations:
+            return SearchResponse(results=[], query_time_ms=(time.perf_counter() - start_time) * 1000)
+
+        scope_done = time.perf_counter()
         query_vector = self._query_vector(user_id, request.query)
         embedding_done = time.perf_counter()
 
@@ -72,16 +94,12 @@ class RetrievalService:
             qmodels.FieldCondition(
                 key="user_id",
                 match=qmodels.MatchValue(value=user_id)
-            )
+            ),
+            qmodels.FieldCondition(
+                key="document_id",
+                match=qmodels.MatchAny(any=list(authorized_generations)),
+            ),
         ]
-
-        if request.document_id:
-            must_conditions.append(
-                qmodels.FieldCondition(
-                    key="document_id",
-                    match=qmodels.MatchValue(value=str(request.document_id))
-                )
-            )
 
         if request.page_numbers:
             must_conditions.append(
@@ -123,7 +141,8 @@ class RetrievalService:
             if (
                 point_id == chunk_id
                 and payload.get("user_id") == user_id
-                and (request.document_id is None or document_id == str(request.document_id))
+                and document_id in authorized_generations
+                and payload.get("ingestion_generation") == authorized_generations[document_id]
                 and math.isfinite(point.score)
             ):
                 candidates.append((chunk_id, document_id, payload.get("ingestion_generation"), point.score))
@@ -167,8 +186,9 @@ class RetrievalService:
         finished = time.perf_counter()
         query_time_ms = (finished - start_time) * 1000
         logger.info(
-            "retrieval.timing embedding_ms=%.1f vectors_ms=%.1f validation_ms=%.1f results=%d",
-            (embedding_done - start_time) * 1000, (vectors_done - embedding_done) * 1000,
+            "retrieval.timing scope_ms=%.1f embedding_ms=%.1f vectors_ms=%.1f validation_ms=%.1f results=%d",
+            (scope_done - start_time) * 1000, (embedding_done - scope_done) * 1000,
+            (vectors_done - embedding_done) * 1000,
             (finished - vectors_done) * 1000, len(results),
         )
 

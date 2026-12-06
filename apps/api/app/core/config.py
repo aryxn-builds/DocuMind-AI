@@ -6,8 +6,9 @@ Never hardcode secrets here.
 """
 
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,8 +32,28 @@ class Settings(BaseSettings):
     # --------------------------------------------------
     backend_cors_origins: list[str] = Field(
         default=["http://localhost:3000"],
-        description="Comma-separated list of allowed CORS origins.",
+        description="JSON list of exact browser origins.",
     )
+
+    @field_validator("backend_cors_origins")
+    @classmethod
+    def validate_browser_origins(cls, origins: list[str]) -> list[str]:
+        for value in origins:
+            origin = urlsplit(value)
+            if (
+                origin.scheme not in {"http", "https"}
+                or not origin.hostname
+                or origin.username is not None
+                or origin.path
+                or origin.query
+                or origin.fragment
+                or "*" in value
+                or any(character.isspace() for character in value)
+                or value != f"{origin.scheme}://{origin.netloc}"
+            ):
+                raise ValueError("CORS origins must be exact HTTP or HTTPS origins.")
+            _ = origin.port  # Parsing rejects invalid or out-of-range ports.
+        return origins
 
     # --------------------------------------------------
     # Supabase

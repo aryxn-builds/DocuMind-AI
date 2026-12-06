@@ -1,13 +1,15 @@
 """Emergency release regressions using synthetic identities and content."""
 
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 
 from fastapi import HTTPException
 import pytest
+from qdrant_client import QdrantClient, models
 
-from app.repositories import chunk_repository
+from app.repositories import chunk_repository, document_repository
 from app.schemas.chat import SearchRequest
 from app.services import document_service, storage_service
 from app.services.retrieval_service import EvidenceUnavailable, RetrievalService
@@ -90,6 +92,8 @@ def test_mixed_vectors_use_only_database_verified_content(monkeypatch):
     owner, foreign, document, other_doc = (str(uuid4()) for _ in range(4))
     valid, deleted, missing_parent, wrong_owner, wrong_document, foreign_payload = (str(uuid4()) for _ in range(6))
     service = RetrievalService()
+    scope = Mock(return_value=[row(owner, document, valid)["document"]])
+    monkeypatch.setattr(document_repository, "ready_vector_generations", scope)
     service.embedding_service = Mock(model_name="fixture", **{"embed_query.return_value": [0.1, 0.2]})
     service.qdrant_service = Mock()
     service.qdrant_service.client.query_points.return_value.points = [
@@ -116,12 +120,85 @@ def test_mixed_vectors_use_only_database_verified_content(monkeypatch):
     assert [(str(result.chunk_id), result.content, result.page_number) for result in results] == [
         (valid, "authoritative evidence", 2),
     ]
+    filters = service.qdrant_service.client.query_points.call_args.kwargs["query_filter"].must
+    assert [(item.key, item.match.model_dump()) for item in filters] == [
+        ("user_id", {"value": owner}),
+        ("document_id", {"any": [document]}),
+    ]
     query.in_.assert_called_once_with("id", [deleted, missing_parent, wrong_owner, wrong_document, valid])
     query.execute.return_value.data = []
     assert not service.search(owner, SearchRequest(query="fixture", document_id=document)).results
     query.execute.side_effect = RuntimeError("private dependency detail")
     with pytest.raises(EvidenceUnavailable, match="temporarily unavailable"):
         service.search(owner, SearchRequest(query="fixture", document_id=document))
+
+
+def test_search_without_owned_ready_scope_skips_providers(monkeypatch):
+    owner, other, document, chunk = (str(uuid4()) for _ in range(4))
+    service = RetrievalService()
+    service.embedding_service = Mock()
+    service.qdrant_service = Mock()
+    foreign_row = row(other, document, chunk)["document"]
+    legacy_row = {**row(owner, document, chunk)["document"], "file_path": "legacy.pdf"}
+    scope = Mock(return_value=[foreign_row, legacy_row])
+    monkeypatch.setattr(document_repository, "ready_vector_generations", scope)
+
+    request = SearchRequest(query="synthetic fixture", document_id=document)
+    assert not service.search(owner, request).results
+    scope.assert_called_once_with(owner, request.document_id)
+    service.embedding_service.embed_query.assert_not_called()
+    service.qdrant_service._initialize.assert_not_called()
+
+    scope.side_effect = RuntimeError("database unavailable")
+    with pytest.raises(EvidenceUnavailable, match="temporarily unavailable"):
+        service.search(owner, request)
+    service.embedding_service.embed_query.assert_not_called()
+    service.qdrant_service._initialize.assert_not_called()
+
+
+def test_scoped_retrieval_uses_only_own_evidence_with_real_vector_search(monkeypatch):
+    identities = {
+        str(uuid4()): (str(uuid4()), str(uuid4()), str(uuid4())) for _ in range(2)
+    }
+    chunks = {}
+    points = []
+    for owner, (document, chunk, marker) in identities.items():
+        chunks[owner] = {**row(owner, document, chunk), "content_preview": marker}
+        # Equal scores across tenants exercise scope filters independently of ranking.
+        points.append(models.PointStruct(
+            id=chunk,
+            vector=[1.0, 0.0],
+            payload={"user_id": owner, "document_id": document, "chunk_id": chunk},
+        ))
+
+    def owned_scope(owner, document):
+        own = chunks[owner]
+        if document is None or str(document) == own["document_id"]:
+            return [own["document"]]
+        return []
+
+    def owned_chunks(chunk_ids, owner):
+        own = chunks[owner]
+        return [own] if own["id"] in chunk_ids else []
+
+    monkeypatch.setattr(document_repository, "ready_vector_generations", owned_scope)
+    monkeypatch.setattr(chunk_repository, "get_chunks_by_ids", owned_chunks)
+    service = RetrievalService()
+    service.embedding_service = Mock(model_name="fixture", **{"embed_query.return_value": [1.0, 0.0]})
+    with closing(QdrantClient(":memory:")) as vector_client:
+        vector_client.create_collection(
+            "evidence", vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE)
+        )
+        vector_client.upsert("evidence", points)
+        service.qdrant_service = Mock(client=vector_client, COLLECTION_NAME="evidence")
+        for owner, (_, _, marker) in identities.items():
+            other_document = next(doc for identity, (doc, _, _) in identities.items() if identity != owner)
+            result = service.search(owner, SearchRequest(query="same synthetic query"))
+            assert [item.content for item in result.results] == [marker]
+            assert not service.search(
+                owner, SearchRequest(query="same synthetic query", document_id=other_document)
+            ).results
+
 
 def test_query_embedding_cache_is_owner_and_model_scoped(monkeypatch):
     from app.core.config import settings

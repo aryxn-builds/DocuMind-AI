@@ -35,3 +35,37 @@ def test_general_semantic_query():
     assert res.intent == QueryIntent.GENERAL_SEMANTIC
     assert res.page_numbers is None
     assert res.is_broad is False
+
+
+@pytest.mark.parametrize("query", [
+    "tell me about the the document",
+    "Tell me about this PDF.",
+    "what is this document about?",
+    "Please explain the report",
+    "describe the file please",
+    "give me a summary of the document",
+])
+def test_natural_document_overview_queries(query):
+    result = query_router.analyze(query)
+    assert result.intent == QueryIntent.DOCUMENT_SUMMARY
+    assert result.is_broad is True
+    assert result.page_numbers is None
+
+
+@pytest.mark.parametrize("query", [
+    "tell me about the document methodology",
+    "what is the total revenue in Q3?",
+    "explain the methodology in detail",
+    "tell me about X",
+])
+def test_overview_routing_preserves_specific_questions(query):
+    result = query_router.analyze(query)
+    assert result.intent == QueryIntent.GENERAL_SEMANTIC
+    assert result.is_broad is False
+
+
+def test_explicit_page_takes_priority_over_overview():
+    result = query_router.analyze("tell me about the document page 10")
+    assert result.intent == QueryIntent.PAGE_QUERY
+    assert result.page_numbers == [10]
+    assert result.is_broad is False

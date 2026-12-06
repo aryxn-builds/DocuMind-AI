@@ -37,3 +37,9 @@ def test_rewrites_sources_in_display_order():
         "One [Source: 1], two [Source: 2], one [Source: 1]",
         ["4", "2"],
     )
+
+
+def test_repair_only_explicit_known_source_numbers():
+    assert format_answer("Total is 42 [Source 7].", {"7"}) == ("Total is 42 [Source: 1].", ["7"])
+    assert format_answer("Total is 42 [Source 8].", {"7"}) == ("", [])
+    assert format_answer("Total is 42.", {"7"}) == ("", [])

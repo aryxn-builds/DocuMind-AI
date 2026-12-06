@@ -12,13 +12,13 @@ import uuid
 from collections.abc import AsyncGenerator
 import time
 
-from app.ai.gateway import gateway
+from app.ai.gateway import GenerationTruncated, gateway
 from app.ai.tracer import observe
 from app.core.config import settings
 from app.core.backend_io import blocking_io
 from app.repositories import conversation_repository, message_repository, chunk_repository
 from app.schemas.chat import RagRequest, SearchRequest
-from app.services.answer_format import format_answer
+from app.services.answer_format import SOURCE, format_answer, markdown_complete
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 from app.ai.query_router import query_router
 
@@ -68,7 +68,8 @@ class RagService:
             similarity_threshold=similarity_threshold_val
         )
         try:
-            search_results = await blocking_io(retrieval_service.search, user_id, search_request)
+            search_results = await blocking_io(retrieval_service.search, user_id, search_request,
+                                               overview=query_analysis.is_broad)
             evidence = search_results.results
             fallback = "I couldn't find verified evidence in the provided documents."
         except EvidenceUnavailable:
@@ -95,6 +96,12 @@ class RagService:
             "high": "Provide a deep-dive answer with detailed explanation and supporting examples. Use structured sections. Keep it around 600-1200+ words if the context supports it."
         }
         depth_text = depth_instruction.get(request.answer_depth, depth_instruction["medium"])
+        if query_analysis.is_broad:
+            depth_text += (
+                " Start with a short explanation of the document. Describe its objectives, "
+                "method, findings and conclusion when evidenced. Identify requested sections "
+                "missing from the evidence. Keep each factual claim next to its source."
+            )
 
         system_prompt = (
             "You are DocuMind AI, a document intelligence assistant. Answer directly in the "
@@ -176,6 +183,8 @@ class RagService:
         parts = []
         length = 0
         provider = model = "system"
+        generation_started = time.perf_counter()
+        failure = None
         try:
             async with asyncio.timeout(settings.chat_deadline_seconds):
                 async for token in gateway.stream_chat(messages):
@@ -183,11 +192,20 @@ class RagService:
                     length += len(content)
                     if length > 24_000:
                         parts.clear()
+                        failure = "output_truncated"
                         break
                     parts.append(content)
                     provider, model = token["provider"], token["model"]
         except Exception as error:
-            logger.warning("rag.generation_unavailable error_type=%s", type(error).__name__)
+            status = getattr(error, "status_code", None) or getattr(error, "code", None)
+            failure = {
+                401: "provider_authentication", 403: "provider_permission",
+                404: "model_unavailable", 429: "provider_rate_limit",
+            }.get(status, "provider_unavailable")
+            if isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":
+                failure = "provider_timeout"
+            if isinstance(error, GenerationTruncated):
+                failure = "output_truncated"
             parts.clear()
 
         yield {"type": "progress", "stage": "verifying"}
@@ -205,20 +223,33 @@ class RagService:
             and row.get("page_number") == result.page_number
             and (row.get("content_preview") or "").strip() == result.content.strip()
         }
-        answer, labels = format_answer("".join(parts), verified.keys())
+        draft = "".join(parts)
+        answer, labels = format_answer(draft, verified.keys())
+        if draft and not markdown_complete(draft):
+            failure = "markdown_validation_failed"
+            answer, labels = "", []
+        if len(verified) != len(chunk_map):
+            failure = "evidence_revalidation_failed"
+            answer, labels = "", []
         if not answer:
+            failure = failure or (
+                "empty_generation" if not draft.strip() else
+                "invalid_citation" if SOURCE.search(draft) else "missing_citation"
+            )
+            logger.warning("rag.answer_failed reason=%s elapsed_ms=%d", failure,
+                           int((time.perf_counter() - generation_started) * 1000))
             provider = model = "system"
-            if verified:
+            if verified and failure in {"invalid_citation", "missing_citation"}:
                 label, (result, _, _) = next(iter(verified.items()))
-                preview = " ".join(result.content.split())[:350]
+                preview = result.content.strip()
                 # Use a code block for the literal excerpt so fetched text cannot
                 # introduce links, markup, or citation tokens into the fallback.
                 spacer = "~" * (max((len(piece) for piece in re.findall(r"~+", preview)), default=0) + 1)
                 fence = spacer if len(spacer) >= 3 else "~~~"
-                answer = f"I could not verify a complete answer. Here is a retrieved excerpt [Source: 1].\n\n{fence}\n{preview}\n{fence}"
+                answer = f"**Evidence only.** I could not verify the generated answer. Open the source for context [Source: 1].\n\n{fence}\n{preview}\n{fence}"
                 labels = [label]
             else:
-                answer = "I could not verify an answer from the retrieved documents."
+                answer = "I could not verify an answer. Generation is temporarily unavailable. Please retry."
                 labels = []
 
         citations = []

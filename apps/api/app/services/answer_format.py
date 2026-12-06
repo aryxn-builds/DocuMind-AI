@@ -7,7 +7,7 @@ PROTECTED = re.compile(
     r"(?ms)(^```[^\n]*\n.*?(?:^```[^\n]*$|\Z)|^~~~[^\n]*\n.*?(?:^~~~[^\n]*$|\Z)"
     r"|(`+)[^\n]*?\2|\$\$.*?\$\$|(?<!\$)\$[^\n$]+\$)"
 )
-SOURCE = re.compile(r"\[Source:\s*(\d+)\]", re.IGNORECASE)
+SOURCE = re.compile(r"\[Source(?:\s*:\s*|\s+)(\d+)\]", re.IGNORECASE)
 FOREIGN_CITATION = re.compile(r"\u3010[^\u3011\n]{1,100}\u2020[^\u3011\n]{1,100}\u3011")
 HTML_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 SEPARATOR = re.compile(r":?-{3,}:?")
@@ -70,6 +70,22 @@ def _segments(text: str):
         yield True, match.group()
         start = match.end()
     yield False, text[start:]
+
+
+def markdown_complete(text: str) -> bool:
+    fence = ""
+    for line in text.splitlines():
+        if fence:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line):
+                fence = ""
+        else:
+            opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                fence = opening[1]
+    if fence:
+        return False
+    return not any(re.search(r"</?[A-Za-z][\w-]*(?:\s+[^<>]*)?\s*/?>", HTML_BREAK.sub("", part))
+                   for protected, part in _segments(text) if not protected)
 
 
 def format_answer(text: str, verified_labels: Collection[str]) -> tuple[str, list[str]]:

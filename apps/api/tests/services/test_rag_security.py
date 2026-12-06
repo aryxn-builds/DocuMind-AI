@@ -107,6 +107,7 @@ async def test_citation_injection_rejected(
     # Check chunks and citations
     text_chunks = [c["content"] for c in chunks if c.get("type") == "chunk"]
     assert "could not verify" in "".join(text_chunks)
+    assert "Evidence only" in "".join(text_chunks)
     assert "fake ref" not in "".join(text_chunks)
 
     # Only the real citation should have been passed to the repo
@@ -295,3 +296,4 @@ async def test_streaming_failure_no_assistant_message(
     )
     assert mock_message_repo.persist_verified_answer.call_args.kwargs["provider"] == "system"
     assert "partial..." not in mock_message_repo.persist_verified_answer.call_args.kwargs["content"]
+    assert mock_message_repo.persist_verified_answer.call_args.kwargs["citations"] == []

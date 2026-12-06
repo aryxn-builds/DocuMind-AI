@@ -216,3 +216,24 @@ def test_query_embedding_cache_is_owner_and_model_scoped(monkeypatch):
     service._query_vector("owner-a", "question")
     assert embed.call_count == 3
     assert len(service._embeddings) == 2
+
+
+def test_overview_checks_scope_and_uses_authoritative_page_evidence(monkeypatch):
+    owner, document, chunk = (str(uuid4()) for _ in range(3))
+    record = row(owner, document, chunk)
+    scope = Mock(return_value=[])
+    anchors = Mock(return_value=[chunk])
+    monkeypatch.setattr(document_repository, "ready_vector_generations", scope)
+    monkeypatch.setattr(chunk_repository, "overview_chunk_ids", anchors)
+    monkeypatch.setattr(chunk_repository, "get_chunks_by_ids", Mock(return_value=[record]))
+    service = RetrievalService()
+    service.embedding_service = Mock()
+    request = SearchRequest(query="tell me about the the document", document_id=document)
+    assert not service.search(owner, request, overview=True).results
+    anchors.assert_not_called()
+    scope.return_value = [record["document"]]
+    answer = service.search(owner, request, overview=True).results
+    assert [(item.content, item.page_number) for item in answer] == [(record["content_preview"], record["page_number"])]
+    record["ingestion_generation"] = str(uuid4())
+    assert not service.search(owner, request, overview=True).results
+    service.embedding_service.embed_query.assert_not_called()

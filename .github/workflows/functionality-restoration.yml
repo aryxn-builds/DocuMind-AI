@@ -175,6 +175,8 @@ jobs:
               /tmp/documind-tests/services/test_quota_service.py \
               /tmp/documind-tests/services/test_ingestion_worker.py \
               /tmp/documind-tests/ai/test_rag_service.py \
+              /tmp/documind-tests/ai/test_gateway.py \
+              /tmp/documind-tests/ai/test_query_router.py \
               /tmp/documind-tests/ai/test_processing_orchestrator.py \
             | tee "$RUNNER_TEMP/evidence/authorization.txt"
           api_container=$(docker run -d -p 127.0.0.1::18000 -e PORT=18000 "$IMAGE")

@@ -21,7 +21,8 @@ function renderAnswer({ label, page: pageNumber }: typeof questions[number]) {
   ].join('\n') : 'The demo document does not specify a budget.'
 
   return (
-    <article aria-label="Demo answer" className="space-y-4 rounded-md bg-zinc-100 p-4 dark:bg-zinc-900">
+    <article aria-label="Preset demonstration answer" className="space-y-4 rounded-md bg-zinc-100 p-4 dark:bg-zinc-900">
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">Preset demonstration answer · No live AI generation</p>
       <p className="text-sm font-medium">{label}</p>
       <div className="prose prose-sm max-w-none dark:prose-invert">
         <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
@@ -42,7 +43,7 @@ export function PublicDemo() {
       <header className="space-y-2">
         <h2 id="demo-title" className="text-xl font-semibold">{corpus.title}</h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          Explore the synthetic document with preset questions. Private uploads and AI chat are paused.
+          Explore the synthetic document with preset answers prepared from its pages.
         </p>
         <a className="text-sm underline" href={pdf} target="_blank" rel="noreferrer">Open sample PDF</a>
       </header>

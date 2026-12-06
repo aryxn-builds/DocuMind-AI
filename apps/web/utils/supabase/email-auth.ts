@@ -1,10 +1,11 @@
 const configuredSite = process.env.DOCUMIND_AUTH_SITE_URL
 export const publicDemoAvailable = process.env.DOCUMIND_PUBLIC_DEMO === 'true'
 export const signupAvailable =
-  publicDemoAvailable && process.env.DOCUMIND_PUBLIC_SIGNUP === 'true' &&
+  process.env.DOCUMIND_PUBLIC_SIGNUP === 'true' &&
   Boolean(configuredSite && process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
 export const recoveryCookie = 'documind-recovery'
 export const minimumPasswordLength = 12
+export const captchaRequired = Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY)
 
 export function authOrigin() {
   if (configuredSite) return new URL(configuredSite).origin

@@ -10,7 +10,7 @@ import { LogOut } from 'lucide-react'
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ library?: string | string[] }>
+  searchParams: Promise<{ demo?: string | string[] }>
 }) {
   const supabase = await createClient()
   const query = await searchParams
@@ -25,7 +25,7 @@ export default async function DashboardPage({
   if (publicDemoAvailable && !user.email_confirmed_at) {
     redirect('/verify-email')
   }
-  const showDemo = publicDemoAvailable && query.library !== '1'
+  const showDemo = publicDemoAvailable && query.demo === '1'
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -65,11 +65,11 @@ export default async function DashboardPage({
         {showDemo ? (
           <>
             <PublicDemo />
-            <Link href="/dashboard?library=1" prefetch={false} className="mt-4 inline-block text-sm underline">My documents</Link>
+            <Link href="/dashboard" prefetch={false} className="mt-4 inline-block text-sm underline">Back to my documents</Link>
           </>
         ) : (
           <>
-            {publicDemoAvailable && <Link href="/dashboard" className="mb-4 inline-block text-sm underline">Back to demo</Link>}
+            {publicDemoAvailable && <Link href="/dashboard?demo=1" prefetch={false} className="mb-4 inline-block text-sm underline">Try the preset demo</Link>}
             <DocumentDashboard />
           </>
         )}

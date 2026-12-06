@@ -6,6 +6,7 @@ import { cookies } from 'next/headers'
 import { createClient } from '@/utils/supabase/server'
 import {
   authOrigin,
+  captchaRequired,
   captchaToken,
   newPassword,
   readEmail,
@@ -16,14 +17,17 @@ import {
 export async function login(formData: FormData) {
   const email = readEmail(formData)
   const password = formData.get('password')
+  const token = captchaToken(formData)
   if (!email || typeof password !== 'string' || !password || password.length > 128) {
     redirect('/login?error=credentials')
   }
+  if (captchaRequired && !token) redirect('/login?error=captcha')
 
   const supabase = await createClient()
   const { error } = await supabase.auth.signInWithPassword({
-    email, password, options: { captchaToken: captchaToken(formData) },
+    email, password, options: { captchaToken: token },
   })
+  if (error?.code === 'captcha_failed') redirect('/login?error=captcha')
   if (error) redirect('/login?error=credentials')
 
   const store = await cookies()
@@ -78,12 +82,15 @@ export async function signout() {
 
 export async function forgotPassword(formData: FormData) {
   const email = readEmail(formData)
+  const token = captchaToken(formData)
+  if (captchaRequired && !token) redirect('/forgot-password?error=captcha')
   if (!email) redirect('/forgot-password?message=check-email')
   const supabase = await createClient()
-  await supabase.auth.resetPasswordForEmail(email, {
-    captchaToken: captchaToken(formData),
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    captchaToken: token,
     redirectTo: authOrigin() + '/auth/callback?next=/reset-password',
   })
+  if (error?.code === 'captcha_failed') redirect('/forgot-password?error=captcha')
   redirect('/forgot-password?message=check-email')
 }
 

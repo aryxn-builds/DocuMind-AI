@@ -79,7 +79,8 @@ export default async function LoginPage({
 
               {error && (
                 <div className="rounded-lg bg-red-50 dark:bg-red-950/50 p-3 text-sm font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50">
-                  {error === 'expired' ? 'This link is invalid or expired.' : 'Sign-in failed. Check your details and verify your email.'}
+                  {error === 'captcha' ? 'Complete the verification challenge and try again.' :
+                    error === 'expired' ? 'This link is invalid or expired.' : 'Sign-in failed. Check your details and verify your email.'}
                 </div>
               )}
 

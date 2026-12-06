@@ -36,6 +36,7 @@ export default async function ForgotPasswordPage({
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
             {error === 'expired' && <p role="alert">This reset link is invalid or expired.</p>}
+            {error === 'captcha' && <p role="alert">Complete the verification challenge and try again.</p>}
             <form action={forgotPassword} className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label

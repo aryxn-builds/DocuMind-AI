@@ -113,6 +113,7 @@ class RagService:
             "Cite important factual claims using the exact [Source: N] labels supplied. "
             "Never invent source identifiers, page numbers, file names or line numbers. "
             "Place evidence labels next to the claims they support. Quote exact statements when asked. "
+            "If the evidence cannot answer the question, return exactly INSUFFICIENT_EVIDENCE. "
             "Use normal Markdown and meaningful sections where helpful. Use tables only "
             "when useful, with a header, separator and one line per row. Prefer lists for "
             "multiline explanations. Do not use HTML or external citation syntax. "
@@ -225,6 +226,9 @@ class RagService:
         }
         draft = "".join(parts)
         answer, labels = format_answer(draft, verified.keys())
+        if draft.strip() == "INSUFFICIENT_EVIDENCE":
+            answer = "The available document evidence does not answer this question."
+            provider = model = "system"
         if draft and not markdown_complete(draft):
             failure = "markdown_validation_failed"
             answer, labels = "", []

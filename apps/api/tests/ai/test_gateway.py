@@ -88,3 +88,6 @@ async def test_all_providers_unavailable(gateway):
     with patch.object(gateway, "_stream_gemini", side_effect=mock_gemini_stream):
         with pytest.raises(RuntimeError, match="No LLM providers available"):
             [chunk async for chunk in gateway.stream_chat(messages)]
+
+        with pytest.raises(RuntimeError, match="temporarily unavailable"):
+            [chunk async for chunk in gateway.stream_chat(messages)]

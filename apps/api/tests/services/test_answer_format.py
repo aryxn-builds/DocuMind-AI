@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.answer_format import format_answer
+from app.services.answer_format import format_answer, markdown_complete
 
 
 def test_flattened_table_and_html_break_are_repaired():
@@ -43,3 +43,9 @@ def test_repair_only_explicit_known_source_numbers():
     assert format_answer("Total is 42 [Source 7].", {"7"}) == ("Total is 42 [Source: 1].", ["7"])
     assert format_answer("Total is 42 [Source 8].", {"7"}) == ("", [])
     assert format_answer("Total is 42.", {"7"}) == ("", [])
+
+
+def test_incomplete_markdown_and_raw_html_are_rejected():
+    assert not markdown_complete("Example [Source: 1]\n~~~\nincomplete")
+    assert not markdown_complete("<div>Example</div> [Source: 1]")
+    assert markdown_complete("Use `<div>` [Source: 1].\n~~~\n<div>\n~~~")

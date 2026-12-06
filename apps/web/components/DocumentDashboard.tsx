@@ -7,6 +7,12 @@ import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-lib
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
 
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
+const documentDateFormat = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
 const statusLabels: Record<string, string> = {
   pending: 'Awaiting upload',
   queued: 'Queued for a worker',
@@ -428,11 +434,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                       {formatBytes(doc.file_size_bytes)}
                     </td>
                     <td className="px-6 py-4 text-zinc-500 dark:text-zinc-400">
-                      {new Date(doc.created_at).toLocaleDateString(undefined, {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      })}
+                      <time dateTime={doc.created_at}>{documentDateFormat.format(new Date(doc.created_at))}</time>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">

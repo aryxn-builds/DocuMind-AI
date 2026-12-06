@@ -180,7 +180,12 @@ async function run() {
     });
     const browserErrors = [];
     const openPage = async (width, firstChallengeFails = false) => {
-      const page = await browser.newPage({ viewport: { width, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] });
+      const page = await browser.newPage({
+        viewport: { width, height: 844 },
+        locale: 'en-GB',
+        timezoneId: 'America/Los_Angeles',
+        permissions: ['clipboard-read', 'clipboard-write'],
+      });
       page.on('pageerror', error => browserErrors.push(error.name));
       await page.route('**/*', route => {
         const host = new URL(route.request().url()).hostname;
@@ -251,8 +256,10 @@ async function run() {
     });
     await owner.getByText('Queued for a worker', { exact: true }).waitFor();
     const doc = [...docs.values()].find(row => row.user_id === accounts.get(firstEmail).user.id);
+    doc.created_at = '2026-12-07T00:30:00Z';
     await owner.reload();
     await owner.getByText('Queued for a worker', { exact: true }).waitFor();
+    assert.equal(await owner.locator('tbody time').textContent(), 'Dec 7, 2026');
     doc.status = 'failed';
     await owner.getByText('failed', { exact: true }).waitFor();
     await owner.getByRole('button', { name: 'Check upload availability' }).click();

@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { Suspense } from 'react'
 import { signout } from '../login/actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
@@ -6,6 +7,15 @@ import { DocumentDashboard } from '@/components/DocumentDashboard'
 import { PublicDemo } from '@/components/PublicDemo'
 import { publicDemoAvailable } from '@/utils/supabase/email-auth'
 import { LogOut } from 'lucide-react'
+import { readLibraryPage } from '@/utils/supabase/document-library'
+
+async function DocumentLibrary({ supabase, ownerId }: {
+  supabase: Awaited<ReturnType<typeof createClient>>
+  ownerId: string
+}) {
+  const initialPage = await readLibraryPage(supabase, ownerId, 0).catch(() => null)
+  return <DocumentDashboard key={ownerId} ownerId={ownerId} initialPage={initialPage} />
+}
 
 export default async function DashboardPage({
   searchParams,
@@ -70,7 +80,9 @@ export default async function DashboardPage({
         ) : (
           <>
             {publicDemoAvailable && <Link href="/dashboard?demo=1" prefetch={false} className="mb-4 inline-block text-sm underline">Try the preset demo</Link>}
-            <DocumentDashboard />
+            <Suspense fallback={<p role="status" className="py-12 text-sm text-zinc-500">Loading your documents…</p>}>
+              <DocumentLibrary supabase={supabase} ownerId={user.id} />
+            </Suspense>
           </>
         )}
       </main>

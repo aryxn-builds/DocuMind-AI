@@ -1,51 +1,16 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
+import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-library'
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
 
-type Document = {
-  id: string
-  title: string
-  original_filename: string
-  file_type: string
-  file_size_bytes: number
-  status: string
-  processing_stage?: string | null
-  processing_error?: string | null
-  created_at: string
-}
-
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
-const stageLabels: Record<string, string> = {
-  downloading: 'Downloading file',
-  parsing: 'Extracting content',
-  enriching: 'Analyzing images',
-  chunking: 'Preparing text',
-  summarizing: 'Summarizing',
-  embedding: 'Generating embeddings',
-  indexing: 'Indexing',
-  persisting: 'Saving index',
-}
-const errorLabels: Record<string, string> = {
-  invalid_file: 'This file could not be processed. Check the format and upload a valid copy.',
-  missing_file: 'The uploaded file is missing. Upload it again.',
-  invalid_config: 'The processing service needs attention.',
-  dependency_unavailable: 'A processing service was temporarily unavailable.',
-  provider_rate_limit: 'The processing service reached its request limit.',
-  timed_out: 'Processing exceeded its time limit.',
-  worker_interrupted: 'Processing was interrupted.',
-}
-
-function processingLabel(doc: Document) {
-  if (doc.status === 'processing' && doc.processing_stage) {
-    return stageLabels[doc.processing_stage] ?? 'Processing'
-  }
-  if (doc.status === 'pending') return 'Awaiting upload'
-  if (doc.status === 'queued') return 'Queued for a worker'
-  if (doc.status === 'retrying') return 'Retry scheduled'
-  return doc.status
+const statusLabels: Record<string, string> = {
+  pending: 'Awaiting upload',
+  queued: 'Queued for a worker',
+  retrying: 'Retry scheduled',
 }
 
 const uploadMimeTypes: Record<string, string> = {
@@ -74,68 +39,95 @@ function putFile(url: string, file: File, mimeType: string, progress: (value: nu
   })
 }
 
-export function DocumentDashboard() {
-  const [documents, setDocuments] = useState<Document[]>([])
+export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; initialPage: LibraryPage | null }) {
+  const [library, setLibrary] = useState(initialPage)
+  const [page, setPage] = useState(0)
+  const [libraryError, setLibraryError] = useState(initialPage === null ? 'Could not load your documents.' : null)
   const [ingestionAccepting, setIngestionAccepting] = useState<boolean | null>(null)
+  const [checkingIngestion, setCheckingIngestion] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
-  const [starting, setStarting] = useState(false)
   const uploadInProgress = useRef(false)
   const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(false)
   const [actingOn, setActingOn] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  
+  const request = useRef<AbortController | null>(null)
+  const currentOwner = useRef(true)
+  const documents = library?.documents ?? []
+  const supabase = useMemo(() => createClient(), [])
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
-  const supabase = createClient()
 
-  const fetchDocuments = useCallback(async (isPolling = false, signal?: AbortSignal) => {
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user.id !== ownerId) {
+        currentOwner.current = false
+        request.current?.abort()
+        setLibrary(null)
+        setIngestionAccepting(null)
+        setError(null)
+        setLibraryError('Sign in again to view your documents.')
+      }
+    })
+    return () => {
+      subscription.unsubscribe()
+      request.current?.abort()
+    }
+  }, [ownerId, supabase])
+
+  const fetchDocuments = useCallback(async (isPolling = false, signal?: AbortSignal, targetPage = page) => {
+    if (!currentOwner.current || signal?.aborted || (isPolling && request.current)) return false
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    if (!isPolling) setIsLoading(true)
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return false
-
-      const res = await fetch(`${API_URL}/api/v1/documents/`, {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(75_000)]) : AbortSignal.timeout(75_000)
-      })
-      if (!res.ok) throw new Error('Failed to fetch documents')
-      const data = await res.json()
-      setDocuments(data.documents)
-      setIngestionAccepting(data.ingestion_accepting === true)
-      if (!isPolling) setError(null)
+      const abortSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+      const result = await readLibraryPage(supabase, ownerId, targetPage, abortSignal)
+      if (abortSignal.aborted || !currentOwner.current) return false
+      setLibrary(result)
+      setPage(targetPage)
+      setLibraryError(null)
       return true
-    } catch (err: unknown) {
-      const e = err as { name?: string }
-      if (e?.name !== 'AbortError' && !isPolling) {
-        setError(err instanceof Error ? err.message : 'Could not load documents.')
+    } catch {
+      if (!controller.signal.aborted && !signal?.aborted && currentOwner.current) {
+        setLibraryError('Could not refresh your documents. Try again.')
       }
       return false
     } finally {
-      setIsLoading(false)
+      if (request.current === controller) {
+        request.current = null
+        if (!isPolling) setIsLoading(false)
+      }
     }
-  }, [API_URL, supabase.auth])
+  }, [ownerId, page, supabase])
 
-  useEffect(() => {
-    const abortController = new AbortController()
-    const waking = setTimeout(() => setStarting(true), 1800)
-    queueMicrotask(() => {
-      if (abortController.signal.aborted) return
-      void fetchDocuments(false, abortController.signal).finally(() => {
-        clearTimeout(waking)
-        if (!abortController.signal.aborted) setStarting(false)
+  const checkIngestion = async () => {
+    setCheckingIngestion(true)
+    setError(null)
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (session?.user.id !== ownerId) throw new Error('Sign in to check upload availability.')
+      const response = await fetch(`${API_URL}/api/v1/documents/?limit=1`, {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        signal: AbortSignal.timeout(12_000),
       })
-    })
-    return () => {
-      abortController.abort()
-      clearTimeout(waking)
+      if (!response.ok) throw new Error('Upload availability could not be checked.')
+      const status = await response.json()
+      if (currentOwner.current) setIngestionAccepting(status.ingestion_accepting === true)
+    } catch {
+      if (currentOwner.current) {
+        setIngestionAccepting(null)
+        setError('Could not check upload availability. If the service is starting, try again shortly.')
+      }
+    } finally {
+      setCheckingIngestion(false)
     }
-  }, [fetchDocuments])
+  }
 
   const hasActiveJob = documents.some(doc => activeStatuses.has(doc.status))
   useEffect(() => {
-    if (!hasActiveJob || ingestionAccepting === false) return
+    if (!hasActiveJob || ingestionAccepting !== true) return
     const controller = new AbortController()
     let delay = 4000
     let timer: ReturnType<typeof setTimeout>
@@ -158,7 +150,7 @@ export function DocumentDashboard() {
     setError(null)
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session) throw new Error('Sign in to manage processing.')
+      if (session?.user.id !== ownerId) throw new Error('Sign in to manage processing.')
       const res = await fetch(`${API_URL}/api/v1/documents/${id}/${action}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}` },
@@ -196,7 +188,7 @@ export function DocumentDashboard() {
     
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session) throw new Error('Not authenticated')
+      if (session?.user.id !== ownerId) throw new Error('Not authenticated')
 
       // 1. Get signed URL
       const signedUrlRes = await fetch(`${API_URL}/api/v1/documents/signed-url`, {
@@ -213,7 +205,7 @@ export function DocumentDashboard() {
       })
 
       if (!signedUrlRes.ok) {
-        if (signedUrlRes.status === 503) await fetchDocuments(true)
+        if (signedUrlRes.status === 503) setIngestionAccepting(false)
         const errData = await signedUrlRes.json()
         throw new Error(errData.detail || 'Failed to get upload URL')
       }
@@ -240,7 +232,7 @@ export function DocumentDashboard() {
       })
 
       if (!registerRes.ok) {
-        if (registerRes.status === 503) await fetchDocuments(true)
+        if (registerRes.status === 503) setIngestionAccepting(false)
         const errData = await registerRes.json()
         throw new Error(errData.detail || 'Failed to register document')
       }
@@ -263,7 +255,7 @@ export function DocumentDashboard() {
     
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session) throw new Error('Not authenticated')
+      if (session?.user.id !== ownerId) throw new Error('Not authenticated')
 
       const res = await fetch(`${API_URL}/api/v1/documents/${id}`, {
         method: 'DELETE',
@@ -313,6 +305,12 @@ export function DocumentDashboard() {
         </div>
         
         <div>
+          {ingestionAccepting !== true && (
+            <button type="button" className="mr-3 text-sm underline disabled:opacity-50" disabled={checkingIngestion}
+              onClick={() => void checkIngestion()}>
+              {checkingIngestion ? 'Checking uploads?' : 'Check upload availability'}
+            </button>
+          )}
           <input
             type="file"
             ref={fileInputRef}
@@ -341,19 +339,19 @@ export function DocumentDashboard() {
         </div>
       </div>
 
-      {error && (
+      {(libraryError || error) && (
         <div className="p-4 rounded-xl bg-red-50 text-red-900 border border-red-200 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900/50 text-sm flex items-start gap-3">
           <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div><span>{error}</span><button className="ml-3 underline" type="button" onClick={() => void fetchDocuments()}>Refresh</button></div>
+          <div role="alert"><span>{libraryError ?? error}</span><button className="ml-3 underline" type="button" onClick={() => void fetchDocuments()}>Refresh</button></div>
         </div>
       )}
 
-      {isLoading ? (
+      {isLoading && !library ? (
         <div className="flex flex-col items-center justify-center p-12 text-zinc-500">
           <Loader2 className="w-8 h-8 animate-spin text-zinc-400 mb-4" />
-          <p className="text-sm font-medium">{starting ? "The backend is starting. This can take about a minute." : "Loading your documents..."}</p>
+          <p className="text-sm font-medium">Loading your documents?</p>
         </div>
-      ) : documents.length === 0 ? (
+      ) : !library ? null : documents.length === 0 && !libraryError && page === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 py-20 border-2 border-dashed rounded-2xl border-zinc-200 dark:border-zinc-800 bg-white/50 dark:bg-zinc-950/50 text-center">
           <div className="w-16 h-16 rounded-2xl bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center mb-6">
             <FileText className="w-8 h-8 text-zinc-400" />
@@ -409,13 +407,8 @@ export function DocumentDashboard() {
                         {activeStatuses.has(doc.status) && (
                           <Loader2 className="w-3 h-3 animate-spin" />
                         )}
-                        {processingLabel(doc)}
+                        {statusLabels[doc.status] ?? doc.status}
                       </span>
-                      {doc.status === 'failed' && (
-                        <p className="mt-1 max-w-56 whitespace-normal text-xs text-zinc-500">
-                          {errorLabels[doc.processing_error ?? ''] ?? 'Processing failed.'}
-                        </p>
-                      )}
                     </td>
                     <td className="px-6 py-4 text-zinc-500 dark:text-zinc-400 font-medium">
                       {formatBytes(doc.file_size_bytes)}
@@ -471,6 +464,15 @@ export function DocumentDashboard() {
             </table>
           </div>
         </div>
+      )}
+      {library && (page > 0 || library.hasMore) && (
+        <nav aria-label="Document pages" className="flex items-center gap-4 text-sm">
+          <button type="button" className="underline disabled:opacity-50" disabled={page === 0 || isLoading}
+            onClick={() => void fetchDocuments(false, undefined, page - 1)}>Previous</button>
+          <span>Page {page + 1}</span>
+          <button type="button" className="underline disabled:opacity-50" disabled={!library.hasMore || isLoading}
+            onClick={() => void fetchDocuments(false, undefined, page + 1)}>Next</button>
+        </nav>
       )}
     </div>
   )

@@ -54,6 +54,7 @@ export default async function DashboardPage({
           <form action={signout}>
             <button
               type="submit"
+              aria-label="Sign out"
               className="flex items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
             >
               <LogOut className="w-4 h-4" />

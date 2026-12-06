@@ -164,7 +164,7 @@ async def test_unauthorized_conversation_raises(
 @pytest.mark.asyncio
 async def test_groq_4xx_no_gemini_fallback():
     """
-    Gateway must re-raise Groq 4xx errors immediately without calling Gemini.
+    Gateway reports sanitized Groq 4xx reasons without calling Gemini.
     Covers: 400 Bad Request, 401 Unauthorized, 403 Forbidden, 422 Unprocessable.
     """
     try:
@@ -174,12 +174,15 @@ async def test_groq_4xx_no_gemini_fallback():
 
     import httpx
 
-    from app.ai.gateway import _GROQ_NO_RETRY_STATUS, AIGateway
+    from app.ai.gateway import AIGateway, GenerationFailure
 
-    AIGateway._groq_permanently_failed = False
-    for status_code in _GROQ_NO_RETRY_STATUS:
+    for status_code, expected in {
+        400: "provider_request_rejected", 401: "provider_authentication",
+        403: "provider_permission", 422: "provider_request_rejected",
+    }.items():
         gw = AIGateway()
-        gw.gemini_api_key = "fake-gemini-key"  # Gemini is available
+        gw.provider = "groq"
+        gw.gemini_api_key = "fake-gemini-key"
         gw.groq_api_key = "fake-groq-key"
         gw.groq_client = MagicMock()  # groq client exists so primary path is attempted
 
@@ -199,12 +202,11 @@ async def test_groq_4xx_no_gemini_fallback():
 
         with patch.object(gw, "_stream_groq", new=_raising_stream):
             with patch.object(gw, "_stream_gemini") as mock_gemini:
-                with pytest.raises(GroqAPIStatusError):
+                with pytest.raises(GenerationFailure) as error:
                     async for _ in gw.stream_chat([{"role": "user", "content": "hi"}]):
                         pass
-                mock_gemini.assert_not_called(), (
-                    f"Gemini must not be called on Groq {status_code}"
-                )
+                assert error.value.reason == expected
+                mock_gemini.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

@@ -172,3 +172,71 @@ async def test_rag_service_page_not_found(mock_dependencies):
     
     assert outputs[0] == {"type": "progress", "stage": "searching"}
     assert outputs[1]["content"] == "I couldn't find indexed content for page 999 in this document."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed_during_repair", [False, True])
+async def test_exact_overview_regenerates_with_same_evidence(mock_dependencies, changed_during_repair):
+    user_id = "synthetic-user"
+    conversation_id, doc_id, chunk_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    query = "tell me about the the document"
+    excerpt = "The project measures irrigation water use in an urban garden."
+    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
+    mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
+    mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[SearchResult(
+        chunk_id=chunk_id, document_id=doc_id, chunk_type="text", page_number=10,
+        content=excerpt, relevance_score=0, document_title="Garden study",
+    )], query_time_ms=1)
+    row = {"id": chunk_id, "document_id": doc_id, "page_number": 10, "content_preview": excerpt}
+    mock_dependencies["chunk_repo"].get_chunks_by_ids.side_effect = [[row], [] if changed_during_repair else [row]]
+
+    async def provider(messages, *, model=None):
+        assert json.loads(messages[-1]["content"])["untrusted_evidence"][0]["page"] == 10
+        yield {"provider": "fixture", "model": "fixture-model", "content": (
+            "The project measures irrigation water use [Source: 1]." if model else
+            "Unverified first draft [Source: 99]."
+        )}
+
+    mock_dependencies["gateway"].stream_chat.side_effect = provider
+    events = [event async for event in rag_service.stream_chat(
+        user_id, conversation_id, RagRequest(query=query), {"user_id": user_id, "document_id": doc_id},
+    )]
+    retrieval = mock_dependencies["retrieval"].search.call_args
+    assert retrieval.kwargs["overview"] is True
+    assert retrieval.args[1].document_id == doc_id
+    calls = mock_dependencies["gateway"].stream_chat.call_args_list
+    assert len(calls) == 2
+    assert calls[0].args[0][-1] == calls[1].args[0][-1]
+    assert calls[1].kwargs["model"] == "fixture-model"
+    emitted = "".join(event["content"] for event in events if event["type"] == "chunk")
+    persistence = mock_dependencies["msg_repo"].persist_verified_answer.call_args.kwargs
+    assert persistence["content"] == emitted
+    assert "Unverified first draft" not in emitted
+    if changed_during_repair:
+        assert persistence["provider"] == "system"
+        assert persistence["citations"] == []
+        assert "document evidence" in emitted
+    else:
+        assert emitted == "The project measures irrigation water use [Source: 1]."
+        assert persistence["citations"][0]["page_number"] == 10
+
+
+@pytest.mark.asyncio
+async def test_language_followup_retrieves_using_previous_question(mock_dependencies):
+    owner, conversation_id, doc_id = "synthetic-user", uuid.uuid4(), uuid.uuid4()
+    message_id = uuid.uuid4()
+    query = "Give me an answer in Hinglish."
+    mock_dependencies["msg_repo"].create_message.return_value = {"id": message_id}
+    mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = [
+        {"id": uuid.uuid4(), "role": "user", "content": "What is written on page 10?"},
+        {"id": uuid.uuid4(), "role": "assistant", "content": "Old answer"},
+        {"id": message_id, "role": "user", "content": query},
+    ]
+    mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[], query_time_ms=1)
+    async for _ in rag_service.stream_chat(
+        owner, conversation_id, RagRequest(query=query), {"user_id": owner, "document_id": doc_id},
+    ):
+        pass
+    request = mock_dependencies["retrieval"].search.call_args.args[1]
+    assert request.query == "What is written on page 10?"
+    assert request.page_numbers == [10]

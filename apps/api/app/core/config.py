@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     user_active_streams: int = Field(default=2, ge=1, le=32)
     provider_free_budgets: dict[str, dict[str, int]] = Field(default_factory=dict)
     chat_deadline_seconds: int = Field(default=45, ge=1, le=180)
+    generation_route_timeout_seconds: float = Field(default=12, gt=0, le=60)
+    generation_repair_timeout_seconds: float = Field(default=6, gt=0, le=15)
     generation_output_tokens: int = Field(default=2500, ge=128, le=8192)
     generation_input_bytes: int = Field(default=48000, ge=8000, le=200000)
     supabase_anon_key: str = Field(default="", description="Supabase anon/public key.")
@@ -110,7 +112,7 @@ class Settings(BaseSettings):
     # --------------------------------------------------
     default_llm_provider: str = Field(
         default="groq",
-        description="Default LLM provider: groq | gemini | ollama.",
+        description="Approved chat provider: groq | gemini.",
     )
     default_embedding_model: str = Field(
         default="BAAI/bge-small-en-v1.5",
@@ -129,7 +131,7 @@ class Settings(BaseSettings):
         description="Groq model ID for chat completions.",
     )
     groq_fallback_model: str = Field(
-        default="openai/gpt-oss-120b",
+        default="",
         description="Secondary Groq model ID if primary is unavailable.",
     )
     gemini_chat_model: str = Field(
@@ -137,7 +139,7 @@ class Settings(BaseSettings):
         description="Gemini model ID for chat completions (fallback LLM).",
     )
     gemini_fallback_model: str = Field(
-        default="gemini-3.6-flash",
+        default="",
         description="Secondary Gemini model ID if primary is unavailable.",
     )
     max_pages: int = Field(default=500, description="Document page limit.")

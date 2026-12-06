@@ -99,7 +99,9 @@ export function AuthChallenge({
 
     let active = true
     let usable = true
+    let expiresAt = 0
     let expiry: number | undefined
+    let challengeTimer: number | undefined
     let retryTimer: number | undefined
     let widget: string | undefined
     let provider: Turnstile | undefined
@@ -114,6 +116,7 @@ export function AuthChallenge({
       field.value = ''
       setReady(false)
       window.clearTimeout(expiry)
+      window.clearTimeout(challengeTimer)
     }
 
     const fail = (problem: ChallengeFailure) => {
@@ -131,9 +134,10 @@ export function AuthChallenge({
     const expire = () => fail({ message: 'Verification expired.', retryable: true })
 
     const guardSubmit = (event: SubmitEvent) => {
-      if (!usable || !field.value) {
+      if (!usable || !field.value || Date.now() >= expiresAt) {
         event.preventDefault()
         event.stopImmediatePropagation()
+        if (field.value) expire()
         return
       }
       usable = false
@@ -150,6 +154,9 @@ export function AuthChallenge({
     void loadTurnstile().then((turnstile) => {
       if (!active) return
       provider = turnstile
+      challengeTimer = window.setTimeout(() => {
+        fail({ message: 'Verification timed out. Check your connection and try again.', retryable: true })
+      }, 60_000)
       widget = turnstile.render(mount, {
         sitekey: siteKey,
         theme: 'auto',
@@ -159,7 +166,9 @@ export function AuthChallenge({
         'response-field': false,
         callback: (token) => {
           if (!active || !usable || field.value || !token || token.length > 2048) return
+          window.clearTimeout(challengeTimer)
           field.value = token
+          expiresAt = Date.now() + tokenLifetime
           failures.current = 0
           setFailure(undefined)
           setReady(true)
@@ -179,6 +188,7 @@ export function AuthChallenge({
       active = false
       field.value = ''
       window.clearTimeout(expiry)
+      window.clearTimeout(challengeTimer)
       window.clearTimeout(retryTimer)
       form.removeEventListener('submit', guardSubmit)
       if (provider && widget !== undefined) provider.remove(widget)
@@ -192,7 +202,7 @@ export function AuthChallenge({
       {!siteKey && <p role="alert">Verification is currently unavailable.</p>}
       {failure && (
         <div className="space-y-2 text-sm">
-          <p role="alert">{failure.message}{retrying ? ' Trying again?' : ''}</p>
+          <p role="alert">{failure.message}{retrying ? ' Retrying verification.' : ''}</p>
           {failure.retryable && !retrying && (
             <button
               className="underline underline-offset-4"

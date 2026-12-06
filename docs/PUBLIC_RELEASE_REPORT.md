@@ -1,5 +1,37 @@
 # Public release qualification
 
+## December 7 follow-up
+
+GitHub confirmed PR 1 merged at `4957694190f6ae21f79a8674420e1aceebfaab1d` and PR 2 at `4f389ce896538450302e8b7c90722e6b042793f0`. The follow-up branches from that main commit and reuses its scoped overview route and direct RLS library reads.
+
+The gateway calls the explicitly selected provider. An optional secondary model on that provider has its own 12-second attempt deadline. Authentication and permission errors pause both models for five minutes. A missing model pauses its route for five minutes. Unavailability, timeout, rate limiting, and empty generation pause a route for 15 seconds per API process. Provider TTFT, attempt latency, and sanitized failure codes are logged separately from the time to a persisted answer. A bounded six-second regeneration for citation failures uses the same model and previously verified evidence. The first draft is discarded. Evidence is checked again before persistence. Users receive a labelled evidence-only result or a service message if verification fails. An allowlisted label confirms the source identity. Claim-level support still needs evaluation.
+
+Scoped overviews retain physical pages, select representative section anchors, and trim repeated overlapping text. Explicit introduction and conclusion comparisons use that path. Isolated language follow-ups retrieve using the last substantive user question in the authorized conversation. Page and factual requests retain their original retrieval paths. Whole-answer validation remains in place because segment-by-segment publication would require support and persistence checks for each segment.
+
+Turnstile has a 60-second widget deadline and checks token age at submission even if the browser delays timers. The mobile workspace exposes its history and preview independently. Dashboard actions, history, metadata, and preview reads have deadlines. Document status and preview failures offer retry. Active jobs continue to refresh through RLS-protected metadata reads after a dashboard reload.
+
+### Acceptance results
+
+| Check | Result |
+|---|---|
+| API regression suite | 170 passed with synthetic configuration, including single-provider routing, cooldown, the exact overview wording, regeneration, evidence changes during regeneration, and physical citation pages. |
+| Frontend build and checks | Built Next.js 16.5.0, linted the changed UI and passed 3 citation unit tests. Next.js reports the existing middleware convention deprecation. |
+| Authenticated Edge fixture | Passed at 1366 and 390 px. Covered exact-address signup, confirmation, recovery, password change, login, CAPTCHA retry, dashboard, upload, processing retry, PDF preview, both answer depths used by the test, copy, citation navigation, cancel, conversation switching, synthetic deletion, logout and stale sessions. The test substitutes Auth, mail delivery, Storage, ingestion and generation. Zero foreign document or conversation renderings in these fixture cases. |
+| Live unauthenticated Edge | Email field visibility was 2.606 s on the first desktop login, then 1.193 s recovery and 0.546 s login. Mobile was 0.524, 0.456 and 0.424 s. Three navigations per viewport, no overflow or page exceptions. Turnstile SDK returned HTTP 200 and a challenge iframe loaded in both. Human solve and authenticated dashboard timing remain unverified. |
+| Held-out synthetic retrieval | 50 queries, 20 PDFs, 209 passages, local BGE ONNX. Document hit@1/@5 was 29/30 and 30/30 factual, 6/6 and 6/6 table, 9/9 and 9/9 analytical. Five out-of-scope items had no expected document. Warm embedding plus ranking p50/p95 was 15.57/45.19 ms. This measures local document ranking, excluding authorization, hosted vector latency and answer generation. |
+| Local real generation | Qwen 2.5 3B CPU with synthetic evidence, 14 queries and a 220-token cap. One of 12 answerable queries produced a cited answer. Seven failed on truncation and four yielded evidence-only. The unrelated question abstained and the foreign fixture provided zero evidence to generation. First run TTFT and visible response were 11.96 and 36.62 s. Among 12 later model calls the medians were 5.05 and 24.36 s, with maxima of 8.99 and 34.16 s. The experimental adapter used the request deadline, so these timings do not predict latency under the serving gateway's 12-second attempt cap. |
+
+The exact overview query reached generation over the synthetic study and then exceeded its output cap. On the physical page 10 question, the local model correctly answered that search time improved at the pilot library and recommended a second library trial. That response referenced source 1, mapped to physical page 10. The 3B model failed quality and latency acceptance and is ineligible for serving. The prior Qwen 0.5B result also remains disqualifying. No external service received `mini_project.pdf` or its contents.
+
+### Production gates and recovery
+
+- Gemini's configured IDs resolved in the authenticated catalog. Groq's catalog exposed the configured Qwen model and both GPT-OSS sizes. Catalog reads establish model visibility. Hosted inference, ₹0 account limits and private processing terms need independent verification. Cloudflare Workers AI documents 10,000 free neurons a day and is a candidate for a stateless synthetic trial once the account, no-billing status and relevant data terms are verified. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) · [Data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+- Supabase reported signup closed, confirmation required, Turnstile enabled, SMTP configured and worker admission false. The connected Gmail inbox contained a December 6 DocuMind recovery message. Exact-address signup delivery, hosted confirmation, full session and recovery acceptance, and two-account hosted acceptance remain open. The UI fixture has separate coverage for those flows.
+- Production login responded with HTTP 200. The staging login redirected behind deployment protection. The cached Vercel session returned HTTP 403. The deployment IDs in the December 6 report are historical. Current control-plane identities, exact CORS behavior, a hosted provider benchmark and upload-to-ready remain unverified in this run. GitHub CI is the exact-image qualification path for this recovery branch.
+- Rollback uses the last verified secure frontend and backend and the existing signup, inference and worker admission gates. There are no database migrations in this follow-up. Preserve the active generation pointers and retain the old vulnerable service in its suspended state.
+
+Interview questions to revisit after rollout. What does a valid citation label actually prove? Why should the second generation use an unchanged evidence snapshot? How does a route cooldown affect rate limits across replicas? What distinguishes model TTFT from first persisted, verified content?
+
 ## December 6 functional recovery
 
 PR 1 merged at `4957694190f6ae21f79a8674420e1aceebfaab1d`. The original natural-language overview query previously took the specific-query route. Separately, generation and citation failures shared a system response that presented the first 350 characters of one chunk. Historical logs cannot identify which failure affected the user's document.

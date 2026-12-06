@@ -352,6 +352,7 @@ export function ChatPanel({
       const t_send = performance.now()
       let firstChunkLogged = false
       let assistantContent = ''
+      let rejection: string | undefined
 
       try {
         const response = await fetch(
@@ -372,6 +373,13 @@ export function ChatPanel({
         )
 
         if (!response.ok) {
+          rejection = {
+            401: 'Your session expired. Sign in again to continue.',
+            403: 'Chat is unavailable for this account.',
+            404: 'This conversation or document is unavailable. Open the document from your library.',
+            429: 'Chat is busy or your request limit was reached. Try again shortly.',
+            503: 'Document chat is temporarily unavailable. Try again shortly.',
+          }[response.status as 401 | 403 | 404 | 429 | 503] ?? 'Chat could not start. Please try again.'
           throw new Error(`Backend returned ${response.status}`)
         }
 
@@ -461,9 +469,9 @@ export function ChatPanel({
 
         onMessageSent()
       } catch (e) {
-        if (!controller.signal.aborted) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
+        if (!controller.signal.aborted && !rejection) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
 
-        if (!controller.signal.aborted && assistantContent === '') {
+        if (!rejection && !controller.signal.aborted && assistantContent === '') {
           await fetchConversationFallback(streamConversationId, userMessage)
         }
         setThread(prev => {
@@ -473,7 +481,7 @@ export function ChatPanel({
           if (last?.role === 'assistant' && last.content === '') {
             next[next.length - 1] = {
               ...last,
-              content: '⚠ Something went wrong. Please try again.',
+              content: rejection ?? (controller.signal.aborted ? 'Response cancelled.' : 'Chat was interrupted. Please try again.'),
             }
           }
           return { id: streamConversationId, messages: next }
@@ -518,6 +526,7 @@ export function ChatPanel({
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-mono text-[#737373]">Depth:</span>
           <select
+            aria-label="Answer depth"
             value={answerDepth}
             onChange={e => setAnswerDepth(e.target.value as 'low' | 'medium' | 'high')}
             className="text-xs font-mono bg-[#111111] border border-[#262626] rounded-md px-2 py-1 text-[#E5E5E5] focus:outline-none focus:border-[#404040]"

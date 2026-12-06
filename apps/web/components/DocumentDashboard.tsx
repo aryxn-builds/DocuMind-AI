@@ -51,6 +51,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [actingOn, setActingOn] = useState<string | null>(null)
+  const documentAction = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
   const currentOwner = useRef(true)
@@ -127,7 +128,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
 
   const hasActiveJob = documents.some(doc => activeStatuses.has(doc.status))
   useEffect(() => {
-    if (!hasActiveJob || ingestionAccepting !== true) return
+    if (!hasActiveJob) return
     const controller = new AbortController()
     let delay = 4000
     let timer: ReturnType<typeof setTimeout>
@@ -143,9 +144,11 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       controller.abort()
       clearTimeout(timer)
     }
-  }, [hasActiveJob, ingestionAccepting, fetchDocuments])
+  }, [hasActiveJob, fetchDocuments])
 
   const handleProcessingAction = async (id: string, action: 'retry' | 'cancel') => {
+    if (documentAction.current) return
+    documentAction.current = true
     setActingOn(id)
     setError(null)
     try {
@@ -154,6 +157,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       const res = await fetch(`${API_URL}/api/v1/documents/${id}/${action}`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}` },
+        signal: AbortSignal.timeout(25_000),
       })
       if (!res.ok) {
         await fetchDocuments(true)
@@ -167,6 +171,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not update processing.')
     } finally {
+      documentAction.current = false
       setActingOn(null)
     }
   }
@@ -193,6 +198,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       // 1. Get signed URL
       const signedUrlRes = await fetch(`${API_URL}/api/v1/documents/signed-url`, {
         method: 'POST',
+        signal: AbortSignal.timeout(25_000),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`
@@ -218,6 +224,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       // 3. Register document
       const registerRes = await fetch(`${API_URL}/api/v1/documents/register`, {
         method: 'POST',
+        signal: AbortSignal.timeout(25_000),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`
@@ -251,7 +258,10 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   }
   
   const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this document?')) return
+    if (documentAction.current || !confirm('Are you sure you want to delete this document?')) return
+    documentAction.current = true
+    setActingOn(id)
+    setError(null)
     
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -259,6 +269,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
 
       const res = await fetch(`${API_URL}/api/v1/documents/${id}`, {
         method: 'DELETE',
+        signal: AbortSignal.timeout(25_000),
         headers: {
           'Authorization': `Bearer ${session.access_token}`
         }
@@ -269,6 +280,9 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       await fetchDocuments()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      documentAction.current = false
+      setActingOn(null)
     }
   }
 
@@ -308,7 +322,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
           {ingestionAccepting !== true && (
             <button type="button" className="mr-3 text-sm underline disabled:opacity-50" disabled={checkingIngestion}
               onClick={() => void checkIngestion()}>
-              {checkingIngestion ? 'Checking uploads?' : 'Check upload availability'}
+              {checkingIngestion ? 'Checking uploads…' : 'Check upload availability'}
             </button>
           )}
           <input
@@ -349,7 +363,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       {isLoading && !library ? (
         <div className="flex flex-col items-center justify-center p-12 text-zinc-500">
           <Loader2 className="w-8 h-8 animate-spin text-zinc-400 mb-4" />
-          <p className="text-sm font-medium">Loading your documents?</p>
+          <p className="text-sm font-medium">Loading your documents…</p>
         </div>
       ) : !library ? null : documents.length === 0 && !libraryError && page === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 py-20 border-2 border-dashed rounded-2xl border-zinc-200 dark:border-zinc-800 bg-white/50 dark:bg-zinc-950/50 text-center">
@@ -450,6 +464,8 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                         ) : null}
 
                         <button 
+                          type="button"
+                          disabled={actingOn !== null}
                           onClick={() => handleDelete(doc.id)}
                           className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/30 rounded-full transition-colors ml-2"
                           title="Delete document"

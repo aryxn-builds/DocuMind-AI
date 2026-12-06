@@ -28,9 +28,13 @@ def overview_chunk_ids(document_id: str, user_id: str, generation: str | None) -
     if not rows:
         return []
     chosen = []
-    for section in ("abstract", "introduction", "objective", "method", "result", "finding", "conclusion"):
+    section_groups = (
+        ("abstract", "executive summary"), ("introduction", "background"), ("objective", "aims"),
+        ("method", "approach"), ("result", "finding"), ("limitation", "discussion"), ("conclusion",),
+    )
+    for group in section_groups:
         for row in rows:
-            if section in str(row.get("section") or "").lower():
+            if any(section in str(row.get("section") or "").lower() for section in group):
                 chosen.append(row["id"])
                 break
     chosen.extend(rows[round(i * (len(rows) - 1) / 8)]["id"] for i in range(9))

@@ -68,6 +68,9 @@ function DocumentWorkspace({
   const [metadata, setMetadata] = useState<{ token: string; pageCount: number | null; ready: boolean }>()
   const [navigation, setNavigation] = useState<{ token: string; page: number; revision: number }>()
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false)
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false)
+  const [metadataAttempt, setMetadataAttempt] = useState(0)
+  const [metadataError, setMetadataError] = useState(false)
   const pageCount = metadata?.token === accessToken ? metadata.pageCount : null
   const destination = navigation?.token === accessToken && pageCount !== null && navigation.page <= pageCount
     ? navigation
@@ -80,10 +83,12 @@ function DocumentWorkspace({
       try {
         const response = await fetch(`${api}/api/v1/documents/${documentId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(75_000)]),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
         })
-        const data = response.ok ? await response.json() : null
+        if (!response.ok) throw new Error('Document metadata unavailable')
+        const data = await response.json()
         if (!controller.signal.aborted) {
+          setMetadataError(false)
           setMetadata({
             token: accessToken,
             ready: data?.status === "ready",
@@ -91,12 +96,15 @@ function DocumentWorkspace({
           })
         }
       } catch {
-        if (!controller.signal.aborted) setMetadata({ token: accessToken, pageCount: null, ready: false })
+        if (!controller.signal.aborted) {
+          setMetadata({ token: accessToken, pageCount: null, ready: false })
+          setMetadataError(true)
+        }
       }
     }
     void loadPageCount()
     return () => controller.abort()
-  }, [documentId, accessToken])
+  }, [documentId, accessToken, metadataAttempt])
 
   function handleCitationSelected(citation: Citation) {
     const page = citationPage(citation, documentId, pageCount)
@@ -135,6 +143,7 @@ function DocumentWorkspace({
    */
   const handleSelectConversation = useCallback(
     (conversation: Conversation) => {
+      setMobileHistoryOpen(false)
       if (conversation.document_id && conversation.document_id !== documentId) {
         // Cross-document navigation — navigate to the other document's workspace.
         console.log(
@@ -162,6 +171,7 @@ function DocumentWorkspace({
   const handleNewChat = useCallback(() => {
     console.log(`[CHAT_HISTORY] new_chat document_id=${documentId}`)
     setActiveConversationId(null)
+    setMobileHistoryOpen(false)
   }, [documentId])
 
   /**
@@ -180,12 +190,13 @@ function DocumentWorkspace({
   }, [])
 
   return (
-    <div className="flex h-screen w-full flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
+    <div className="flex h-dvh w-full flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
       {/* Workspace Header */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4 sm:px-6 dark:border-zinc-800 dark:bg-zinc-950">
         <div className="flex items-center gap-4">
           <Link
-            href="/"
+            href="/dashboard"
+            aria-label="Back to dashboard"
             className="flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-colors"
           >
             <ArrowLeft className="w-5 h-5" />
@@ -200,20 +211,28 @@ function DocumentWorkspace({
             </span>
           </div>
         </div>
+        <div className="flex gap-3 text-sm lg:hidden">
+          <button type="button" aria-expanded={mobileHistoryOpen} aria-controls="workspace-history"
+            onClick={() => { setMobileHistoryOpen(value => !value); setMobilePreviewOpen(false) }}>Chats</button>
+          <button type="button" aria-expanded={mobilePreviewOpen} aria-controls="workspace-preview"
+            onClick={() => { setMobilePreviewOpen(value => !value); setMobileHistoryOpen(false) }}>Preview</button>
+        </div>
       </header>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Chat History Sidebar */}
-        <ChatHistorySidebar
-          accessToken={accessToken}
-          activeConversationId={activeConversationId}
-          onSelectConversation={handleSelectConversation}
-          onNewChat={handleNewChat}
-          refreshTrigger={sidebarRefreshTrigger}
-        />
+        <div id="workspace-history" className={`${mobileHistoryOpen ? 'absolute top-14 bottom-0 left-0 z-30 block bg-white dark:bg-zinc-950' : 'hidden'} lg:static lg:block`}>
+          <ChatHistorySidebar
+            accessToken={accessToken}
+            activeConversationId={activeConversationId}
+            onSelectConversation={handleSelectConversation}
+            onNewChat={handleNewChat}
+            refreshTrigger={sidebarRefreshTrigger}
+          />
+        </div>
 
         {/* Document Viewer Side */}
-        <div className={`${mobilePreviewOpen && destination ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
+        <div id="workspace-preview" className={`${mobilePreviewOpen ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
           <button type="button" className="self-end px-4 py-2 text-sm lg:hidden" onClick={() => setMobilePreviewOpen(false)}>
             Back to chat
           </button>
@@ -223,7 +242,15 @@ function DocumentWorkspace({
         </div>
 
         {/* AI Chat Side */}
-        <div className="w-full lg:w-[450px] xl:w-[500px] flex flex-col bg-white dark:bg-zinc-950 h-full relative z-10 shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.1)] dark:shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.5)]">
+        <div className="w-full min-w-0 lg:w-[450px] xl:w-[500px] flex flex-col bg-white dark:bg-zinc-950 h-full relative z-10 shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.1)] dark:shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.5)]">
+          {metadataError && (
+            <p role="alert" className="p-3 text-sm">Document status could not be loaded.{' '}
+              <button type="button" className="underline" onClick={() => {
+                setMetadataError(false)
+                setMetadataAttempt(value => value + 1)
+              }}>Retry document status</button>
+            </p>
+          )}
           <ChatPanel
             documentId={documentId}
             accessToken={accessToken}

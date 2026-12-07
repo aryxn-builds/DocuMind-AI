@@ -1,5 +1,13 @@
 # Public release qualification
 
+## Controlled beta authorization candidate
+
+The beta reuses the API and worker's exact account allowlist. An empty list or more than five accounts closes BGE admission. Uploads require a heartbeat for the same allowlist. Existing HTTP and ingestion limits still apply. Each account's Groq requests, including retry and citation repair, use the atomic per-account and shared quota transaction.
+
+External inference settings show a versioned disclosure on the library and document workspace. The user's explicit grant, revocation state and latest change timestamp are stored in a server-owned table. The API derives the affected account from the authenticated session. Browser database roles cannot read or write the table. Chat checks the current grant before retrieval, and the Groq gateway checks again before each dispatch. A policy version change requires a new grant. Revocation stops new dispatches and cannot recall a request already sent. Browser-stored consent and inference settings in user-editable account metadata would not give the server a reliable, revocable authorization record.
+
+Apply the additive migration before deploying this backend. Keep the beta allowlist closed to unapproved accounts until the matched protected frontend, exact-address email confirmation, live worker scope, quota recovery and five-account hosted acceptance pass. If validation fails, restore the prior secure owner-only image and settings. If an owner revokes authorization during beta, keep external inference closed for that owner during rollback because the earlier image cannot read the authorization record. Keep the table, account records, documents and rollback images. An interview question covers why the server rechecks authorization immediately before retrying a provider call.
+
 ## Shared inference quota follow-up
 
 BGE chat charges each Groq call to the signed-in user's daily quota in the same database reservation as the model and configured shared quotas. This also covers an upstream retry and a citation repair. A user can reserve up to eight calls and one fifth of the effective daily token budget. Lower shared request limits reduce the per-user call cap. At the current 120,000-token ceiling, a user's token cap is 24,000. Existing per-minute limits, stream limits and shared ceilings still apply. A request without an owner fails before inference. The counters use existing database tables and the existing reservation RPC.

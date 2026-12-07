@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
 import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-library'
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
+import { InferenceAuthorization } from './InferenceAuthorization'
 
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
 const documentDateFormat = new Intl.DateTimeFormat('en-US', {
@@ -358,6 +359,8 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
           </button>
         </div>
       </div>
+
+      <InferenceAuthorization />
 
       {(libraryError || error) && (
         <div className="p-4 rounded-xl bg-red-50 text-red-900 border border-red-200 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900/50 text-sm flex items-start gap-3">

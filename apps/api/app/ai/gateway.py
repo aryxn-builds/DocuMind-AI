@@ -9,6 +9,7 @@ from typing import Any
 from app.ai.tracer import observe
 from app.core.backend_io import blocking_io
 from app.core.config import settings
+from app.services.inference_authorization import permits_inference
 from app.services.quota_service import QUALIFIED_GROQ_MODEL, QuotaDenied, groq_budget_ready, reserve_provider
 
 logger = logging.getLogger(__name__)
@@ -186,6 +187,12 @@ class AIGateway:
             completions = self.groq_client.chat.completions
             if private_bge:
                 for attempt in range(2):
+                    try:
+                        authorized = await blocking_io(permits_inference, user_id)
+                    except Exception:
+                        raise GenerationFailure("inference_authorization_unavailable") from None
+                    if not authorized:
+                        raise GenerationFailure("inference_authorization_required")
                     try:
                         response = await stack.enter_async_context(
                             completions.with_streaming_response.create(**params, service_tier="on_demand", store=False)

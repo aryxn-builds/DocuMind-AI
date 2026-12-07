@@ -238,6 +238,8 @@ async def test_bge_groq_rate_limit_retries_only_with_short_delay_and_new_reserva
     gw = gateway_module.AIGateway()
     gw.groq_client = MagicMock()
     gw._groq_client_loop = asyncio.get_running_loop()
+    permission = MagicMock(return_value=True)
+    monkeypatch.setattr(gateway_module, "permits_inference", permission)
     response = httpx.Response(429, headers={"Retry-After": retry_after}, request=httpx.Request(
         "POST", "https://api.groq.com/openai/v1/chat/completions",
     ))
@@ -255,10 +257,42 @@ async def test_bge_groq_rate_limit_retries_only_with_short_delay_and_new_reserva
     assert create.call_count == expected_attempts
     assert reserve.call_count == (2 if retry_after == "1" else 1)
     assert all(call.kwargs == {"user_id": "test-owner"} for call in reserve.call_args_list)
+    assert permission.call_count == expected_attempts
     if retry_after == "1":
         sleep.assert_awaited_once_with(1)
     else:
         sleep.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_retry_prevents_second_groq_dispatch(monkeypatch):
+    import asyncio
+    import httpx
+    groq = pytest.importorskip("groq")
+    from app.ai import gateway as gateway_module
+
+    model = gateway_module.QUALIFIED_GROQ_MODEL
+    monkeypatch.setattr(gateway_module.settings, "embedding_provider", "bge")
+    monkeypatch.setattr(gateway_module.settings, "provider_free_budgets", {
+        f"groq/{model}": {"tokens_per_minute": 6400},
+    })
+    monkeypatch.setattr(gateway_module, "reserve_provider", MagicMock())
+    monkeypatch.setattr(gateway_module, "permits_inference", MagicMock(side_effect=[True, False]))
+    monkeypatch.setattr(gateway_module.asyncio, "sleep", AsyncMock())
+    gateway = gateway_module.AIGateway()
+    gateway.groq_client = MagicMock()
+    gateway._groq_client_loop = asyncio.get_running_loop()
+    create = gateway.groq_client.chat.completions.with_streaming_response.create
+    create.return_value.__aenter__.side_effect = groq.RateLimitError(
+        "Synthetic throttle", body={}, response=httpx.Response(429, headers={"Retry-After": "1"},
+            request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")),
+    )
+    with pytest.raises(gateway_module.GenerationFailure, match="Generation is temporarily unavailable") as error:
+        [item async for item in gateway._stream_groq(
+            [{"role": "user", "content": "Synthetic fixture"}], model=model, user_id="test-owner",
+        )]
+    assert error.value.reason == "inference_authorization_required"
+    create.assert_called_once()
 
 
 @pytest.mark.parametrize("dependency_failure", [False, True])

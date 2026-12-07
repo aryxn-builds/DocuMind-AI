@@ -340,6 +340,12 @@ class RagService:
         if failure:
             logger.warning("rag.answer_failed reason=%s elapsed_ms=%d", failure,
                            round((time.perf_counter() - generation_started) * 1000))
+            if failure in {"inference_authorization_required", "inference_authorization_unavailable"}:
+                message = ("Review and allow Groq inference in External inference settings to start chat."
+                           if failure == "inference_authorization_required"
+                           else "Inference authorization could not be checked. Try again shortly.")
+                yield {"type": "error", "error": message}
+                return
             if failure in {"provider_rate_limit", "provider_admission_denied", "provider_timeout"}:
                 if retry_after:
                     delay = f"{retry_after} seconds" if retry_after <= 60 else f"{(retry_after + 59) // 60} minutes"

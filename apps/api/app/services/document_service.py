@@ -52,9 +52,7 @@ def sanitize_filename(filename: str) -> str:
 def ingestion_available(user_id: str | None = None) -> bool:
     enabled = settings.allow_legacy_model_pipeline
     if settings.embedding_provider == "bge":
-        enabled = settings.bge_allow_uploads and (not settings.bge_canary_users or (
-            user_id is not None and uuid.UUID(user_id) in settings.bge_canary_users
-        ))
+        enabled = settings.bge_allow_uploads and settings.bge_beta_includes(user_id)
     if not enabled or settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled:
         return False
     try:

@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ChatHistorySidebar } from './ChatHistorySidebar'
 import { ChatPanel } from './ChatPanel'
+import { InferenceAuthorization } from './InferenceAuthorization'
 import dynamic from 'next/dynamic'
 
 import { ArrowLeft, FileText } from 'lucide-react'
@@ -251,6 +252,7 @@ function DocumentWorkspace({
               }}>Retry document status</button>
             </p>
           )}
+          <InferenceAuthorization />
           <ChatPanel
             documentId={documentId}
             accessToken={accessToken}

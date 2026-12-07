@@ -375,11 +375,17 @@ export function ChatPanel({
         if (!response.ok) {
           rejection = {
             401: 'Your session expired. Sign in again to continue.',
-            403: 'Chat is unavailable for this account.',
+            403: 'Chat is unavailable for this account. Check External inference settings.',
             404: 'This conversation or document is unavailable. Open the document from your library.',
             429: 'Chat is busy or your request limit was reached. Try again shortly.',
             503: 'Document chat is temporarily unavailable. Try again shortly.',
           }[response.status as 401 | 403 | 404 | 429 | 503] ?? 'Chat could not start. Please try again.'
+          const retryAfter = response.headers.get('Retry-After')
+          if (response.status === 429 && retryAfter && /^\d{1,5}$/.test(retryAfter)) {
+            const seconds = Number(retryAfter)
+            const wait = seconds <= 60 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`
+            rejection = `Chat is rate limited. Try again in about ${wait}.`
+          }
           throw new Error(`Backend returned ${response.status}`)
         }
 

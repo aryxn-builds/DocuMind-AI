@@ -1,5 +1,13 @@
 # Public release qualification
 
+## Shared inference quota follow-up
+
+BGE chat charges each Groq call to the signed-in user's daily quota in the same database reservation as the model and configured shared quotas. This also covers an upstream retry and a citation repair. A user can reserve up to eight calls and one fifth of the effective daily token budget. Lower shared request limits reduce the per-user call cap. At the current 120,000-token ceiling, a user's token cap is 24,000. Existing per-minute limits, stream limits and shared ceilings still apply. A request without an owner fails before inference. The counters use existing database tables and the existing reservation RPC.
+
+Prompt JSON omits formatting whitespace while preserving the question, evidence fields and source labels. The reservation still covers the full completion allowance. A refund based on reported usage would require reliable settlement for cancelled and incomplete streams. The current implementation keeps those reservations and never assumes provider-side caching. The focused quota, gateway and RAG tests passed locally for 27 cases. Rollback can restore the previous backend image with the same owner-only production settings and shared quota ledger. An interview question covers why account and shared limits need to be charged in the same transaction.
+
+The requested external email address has no existing exact DocuMind account, and its underlying mailbox is outside the Supabase team. Google still flags the protected signup candidate, so signup remained closed with CAPTCHA enforced. The live daily quota window showed 117,601 of 120,000 tokens reserved and a reset at 05:30 IST on December 8. Hosted recovery needs a new successful answer after that boundary. General inference still requires a qualified audience and application evidence of authorization for sending document excerpts to Groq. [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
+
 ## December 7 follow-up
 
 GitHub confirmed PR 1 merged at `4957694190f6ae21f79a8674420e1aceebfaab1d` and PR 2 at `4f389ce896538450302e8b7c90722e6b042793f0`. The follow-up branches from that main commit and reuses its scoped overview route and direct RLS library reads.

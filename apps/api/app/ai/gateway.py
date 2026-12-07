@@ -70,7 +70,7 @@ class AIGateway:
 
     @observe(name="ai_gateway.stream_chat", capture_input=False, capture_output=False)
     async def stream_chat(
-        self, messages: list[dict[str, Any]], *, model: str | None = None,
+        self, messages: list[dict[str, Any]], *, model: str | None = None, user_id: str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         provider = self.provider
         if settings.embedding_provider == "bge" and (not groq_budget_ready() or provider != "groq"
@@ -106,7 +106,10 @@ class AIGateway:
             attempt_reason = "cancelled"
             try:
                 async with asyncio.timeout(settings.generation_route_timeout_seconds):
-                    async with aclosing(stream(messages, model=route)) as tokens:
+                    stream_args = {"model": route}
+                    if settings.embedding_provider == "bge":
+                        stream_args["user_id"] = user_id
+                    async with aclosing(stream(messages, **stream_args)) as tokens:
                         async for token in tokens:
                             if first_token_ms is None:
                                 first_token_ms = round((time.perf_counter() - started) * 1000)
@@ -155,7 +158,9 @@ class AIGateway:
 
         raise GenerationFailure(reason, retry_after=retry_in)
 
-    async def _stream_groq(self, messages: list[dict[str, Any]], model: str = None) -> AsyncGenerator[dict[str, Any], None]:
+    async def _stream_groq(
+        self, messages: list[dict[str, Any]], model: str | None = None, *, user_id: str | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
         import groq
         current_loop = asyncio.get_running_loop()
         if not self.groq_client or self._groq_client_loop is not current_loop:
@@ -172,7 +177,8 @@ class AIGateway:
         if (estimated > settings.generation_input_bytes or (private_bge and
                 estimated + settings.generation_output_tokens > policy.get("tokens_per_minute", 0))):
             raise GenerationFailure("generation_input_too_large")
-        await blocking_io(reserve_provider, "groq", use_model, estimated + settings.generation_output_tokens)
+        reserved_tokens = estimated + settings.generation_output_tokens
+        await blocking_io(reserve_provider, "groq", use_model, reserved_tokens, user_id=user_id)
         finished = False
         params = dict(messages=messages, model=use_model, temperature=0.1,
                       max_completion_tokens=settings.generation_output_tokens, stream=True)
@@ -191,8 +197,7 @@ class AIGateway:
                             raise
                         await asyncio.sleep(int(retry_after))
                         try:
-                            await blocking_io(reserve_provider, "groq", use_model,
-                                              estimated + settings.generation_output_tokens)
+                            await blocking_io(reserve_provider, "groq", use_model, reserved_tokens, user_id=user_id)
                         except QuotaDenied:
                             raise error from None
                 for header, budget, ceiling in (

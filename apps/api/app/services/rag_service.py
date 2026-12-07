@@ -30,13 +30,13 @@ _REPAIRABLE = {"invalid_citation", "missing_citation"}
 
 
 async def _collect_draft(
-    messages: list[dict[str, str]], timeout: float, *, model: str | None = None,
+    messages: list[dict[str, str]], timeout: float, *, user_id: str, model: str | None = None,
 ) -> tuple[str, str, str]:
     parts = []
     length = 0
     provider = output_model = "system"
     async with asyncio.timeout(timeout):
-        stream = gateway.stream_chat(messages, model=model) if model else gateway.stream_chat(messages)
+        stream = gateway.stream_chat(messages, model=model, user_id=user_id)
         async with aclosing(stream) as tokens:
             async for token in tokens:
                 content = token["content"]
@@ -262,13 +262,13 @@ class RagService:
         if prior_questions:
             messages.append({"role": "user", "content": json.dumps({
                 "prior_questions_for_reference_only": [question[:600] for question in prior_questions[-4:]],
-            }, ensure_ascii=False)})
+            }, ensure_ascii=False, separators=(",", ":"))})
         question = {"question": request.query, "untrusted_evidence": snippets}
         if retrieval_query != request.query:
             question["referenced_question"] = retrieval_query
         messages.append({
             "role": "user",
-            "content": json.dumps(question, ensure_ascii=False),
+            "content": json.dumps(question, ensure_ascii=False, separators=(",", ":")),
         })
         if settings.embedding_provider == "bge":
             # Keep representative pages under the same conservative reservation as the gateway.
@@ -278,7 +278,7 @@ class RagService:
             for snippet in snippets:
                 snippet["excerpt"] = snippet["excerpt"][:460]
             for _ in range(len(snippets) + 1):
-                messages[-1]["content"] = json.dumps(question, ensure_ascii=False)
+                messages[-1]["content"] = json.dumps(question, ensure_ascii=False, separators=(",", ":"))
                 estimated = sum(len(message["content"].encode()) for message in messages) + 384
                 if estimated <= input_limit or not snippets:
                     break
@@ -294,7 +294,7 @@ class RagService:
         answer, labels, failure = "", [], None
         retry_after = 0
         try:
-            draft, provider, model = await _collect_draft(messages, settings.chat_deadline_seconds)
+            draft, provider, model = await _collect_draft(messages, settings.chat_deadline_seconds, user_id=user_id)
             answer, labels, failure = _validate_draft(draft, chunk_map)
         except Exception as error:
             failure = generation_failure_reason(error)
@@ -320,7 +320,8 @@ class RagService:
                 ]
                 try:
                     draft, provider, model = await _collect_draft(
-                        repair_messages, min(remaining, settings.generation_repair_timeout_seconds), model=model,
+                        repair_messages, min(remaining, settings.generation_repair_timeout_seconds),
+                        user_id=user_id, model=model,
                     )
                     answer, labels, repair_failure = _validate_draft(draft, chunk_map)
                     verified = await _revalidate_evidence(chunk_map, user_id)

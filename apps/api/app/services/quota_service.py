@@ -80,7 +80,7 @@ def admit_request(operation: str, user: str, upload_bytes: int = 0) -> None:
         raise HTTPException(503, "Resource admission is temporarily unavailable.") from error
 
 
-def reserve_provider(provider: str, model: str, estimated_tokens: int) -> None:
+def reserve_provider(provider: str, model: str, estimated_tokens: int, *, user_id: str | None = None) -> None:
     if not settings.quota_enabled:
         return
     policy = settings.provider_free_budgets.get(f"{provider}/{model}", {})
@@ -103,6 +103,17 @@ def reserve_provider(provider: str, model: str, estimated_tokens: int) -> None:
         if not all(aggregate.get(k, 0) > 0 for k in keys):
             raise QuotaDenied
         reservation.extend(items("*", aggregate))
+    if provider == "groq" and settings.embedding_provider == "bge":
+        if not user_id:
+            raise QuotaDenied
+        owner = hashlib.sha256(user_id.encode()).hexdigest()
+        daily_requests = min(policy[keys[1]], (aggregate or policy)[keys[1]])
+        daily_tokens = min(policy[keys[3]], (aggregate or policy)[keys[3]])
+        prefix = f"ai:groq:user:{owner}"
+        reservation.extend((
+            _item(prefix + ":requests", 86400, 1, max(1, min(8, daily_requests // 5))),
+            _item(prefix + ":tokens", 86400, max(1, estimated_tokens), max(1, daily_tokens // 5)),
+        ))
     _reserve(reservation)
 
 

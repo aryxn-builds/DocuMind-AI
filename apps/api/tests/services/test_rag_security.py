@@ -96,7 +96,7 @@ async def test_citation_injection_rejected(
         "and fake ref [Source: 2]."
     )
 
-    async def _mock_stream(_messages):
+    async def _mock_stream(_messages, **kwargs):
         yield {"content": llm_response, "model": "m", "provider": "p"}
 
     mock_gateway.stream_chat = _mock_stream
@@ -247,11 +247,14 @@ async def test_bge_groq_rate_limit_retries_only_with_short_delay_and_new_reserva
     )
 
     with pytest.raises(groq.RateLimitError):
-        async for _ in gw._stream_groq([{"role": "user", "content": "Synthetic fixture"}], model=model):
+        async for _ in gw._stream_groq(
+            [{"role": "user", "content": "Synthetic fixture"}], model=model, user_id="test-owner",
+        ):
             pass
 
     assert create.call_count == expected_attempts
     assert reserve.call_count == (2 if retry_after == "1" else 1)
+    assert all(call.kwargs == {"user_id": "test-owner"} for call in reserve.call_args_list)
     if retry_after == "1":
         sleep.assert_awaited_once_with(1)
     else:
@@ -313,7 +316,7 @@ async def test_rate_limit_event_is_actionable_and_not_saved_as_answer(
         "content_preview": "Sample chunk content.",
     }]
 
-    async def throttled(_messages):
+    async def throttled(_messages, **kwargs):
         raise GenerationFailure("provider_rate_limit", retry_after=25)
         yield
 
@@ -356,7 +359,7 @@ async def test_streaming_failure_no_assistant_message(
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response([_make_search_result(uuid.uuid4(), uuid.uuid4())])
 
-    async def _failing_stream(messages):
+    async def _failing_stream(messages, **kwargs):
         yield {"content": "partial...", "model": "m", "provider": "p"}
         raise RuntimeError("LLM network failure")
 

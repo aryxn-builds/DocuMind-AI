@@ -190,8 +190,11 @@ async def test_exact_overview_regenerates_with_same_evidence(mock_dependencies, 
     row = {"id": chunk_id, "document_id": doc_id, "page_number": 10, "content_preview": excerpt}
     mock_dependencies["chunk_repo"].get_chunks_by_ids.side_effect = [[row], [] if changed_during_repair else [row]]
 
-    async def provider(messages, *, model=None):
-        assert json.loads(messages[-1]["content"])["untrusted_evidence"][0]["page"] == 10
+    async def provider(messages, *, model=None, user_id):
+        assert user_id == "synthetic-user"
+        payload = json.loads(messages[-1]["content"])
+        assert payload["untrusted_evidence"][0]["page"] == 10
+        assert len(messages[-1]["content"]) < len(json.dumps(payload, ensure_ascii=False))
         yield {"provider": "fixture", "model": "fixture-model", "content": (
             "The project measures irrigation water use [Source: 1]." if model else
             "Unverified first draft [Source: 99]."

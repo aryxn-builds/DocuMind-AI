@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import math
 import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
@@ -14,8 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 class GenerationFailure(RuntimeError):
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, *, retry_after: int = 0):
         self.reason = reason
+        self.retry_after = retry_after
         super().__init__("Generation is temporarily unavailable.")
 
 
@@ -86,13 +88,16 @@ class AIGateway:
             raise GenerationFailure("provider_unavailable")
 
         reason = "provider_unavailable"
+        retry_in = 0
         for route in dict.fromkeys(models):
             if not route or (model is not None and route != model):
                 continue
             key = (provider, route)
             retry_after, last_reason = self._cooldowns.get(key, (0, "provider_unavailable"))
-            if retry_after > time.monotonic():
+            remaining = retry_after - time.monotonic()
+            if remaining > 0:
                 reason = last_reason
+                retry_in = math.ceil(remaining)
                 logger.info("generation.route_skipped provider=%s model=%s reason=%s", provider, route, reason)
                 continue
 
@@ -113,14 +118,25 @@ class AIGateway:
                 return
             except Exception as error:
                 reason = attempt_reason = generation_failure_reason(error)
+                retry_in = error.retry_after if isinstance(error, QuotaDenied) else 0
                 if reason in {"provider_unavailable", "provider_timeout", "provider_rate_limit",
                               "empty_generation", "model_unavailable"}:
                     delay = 300 if reason == "model_unavailable" else 15
                     if reason == "provider_rate_limit":
                         response = getattr(error, "response", None)
-                        retry_after = getattr(response, "headers", {}).get("Retry-After", "")
+                        headers = getattr(response, "headers", {})
+                        retry_after = headers.get("Retry-After", "")
                         if retry_after.isdecimal():
                             delay = min(86400, max(delay, int(retry_after)))
+                        retry_in = delay
+                        remaining_limits = [
+                            int(value) if (value := headers.get(name, "")).isdecimal() else None
+                            for name in ("x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens")
+                        ]
+                        logger.warning(
+                            "generation.rate_limited provider=%s retry_after_s=%d remaining_requests=%s remaining_tokens=%s",
+                            provider, delay, *remaining_limits,
+                        )
                     self._cooldowns[key] = (time.monotonic() + delay, reason)
                 if reason in {"provider_authentication", "provider_permission"}:
                     for configured in filter(None, models):
@@ -129,7 +145,7 @@ class AIGateway:
                     "output_truncated", "provider_request_rejected", "provider_authentication",
                     "provider_permission", "provider_output_rejected", "generation_input_too_large",
                 }:
-                    raise GenerationFailure(reason) from None
+                    raise GenerationFailure(reason, retry_after=retry_in) from None
             finally:
                 logger.info(
                     "generation.attempt provider=%s model=%s reason=%s ttft_ms=%s elapsed_ms=%d",
@@ -137,7 +153,7 @@ class AIGateway:
                     round((time.perf_counter() - started) * 1000),
                 )
 
-        raise GenerationFailure(reason)
+        raise GenerationFailure(reason, retry_after=retry_in)
 
     async def _stream_groq(self, messages: list[dict[str, Any]], model: str = None) -> AsyncGenerator[dict[str, Any], None]:
         import groq
@@ -163,9 +179,22 @@ class AIGateway:
         async with AsyncExitStack() as stack:
             completions = self.groq_client.chat.completions
             if private_bge:
-                response = await stack.enter_async_context(
-                    completions.with_streaming_response.create(**params, service_tier="on_demand", store=False)
-                )
+                for attempt in range(2):
+                    try:
+                        response = await stack.enter_async_context(
+                            completions.with_streaming_response.create(**params, service_tier="on_demand", store=False)
+                        )
+                        break
+                    except groq.RateLimitError as error:
+                        retry_after = error.response.headers.get("Retry-After", "")
+                        if attempt or retry_after not in {"1", "2"}:
+                            raise
+                        await asyncio.sleep(int(retry_after))
+                        try:
+                            await blocking_io(reserve_provider, "groq", use_model,
+                                              estimated + settings.generation_output_tokens)
+                        except QuotaDenied:
+                            raise error from None
                 for header, budget, ceiling in (
                     ("x-ratelimit-limit-requests", "requests_per_day", 1000),
                     ("x-ratelimit-limit-tokens", "tokens_per_minute", 8000),

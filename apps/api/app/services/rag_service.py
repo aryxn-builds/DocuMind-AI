@@ -13,7 +13,7 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 import time
 
-from app.ai.gateway import GenerationTruncated, gateway, generation_failure_reason
+from app.ai.gateway import GenerationFailure, GenerationTruncated, gateway, generation_failure_reason
 from app.ai.tracer import observe
 from app.core.config import settings
 from app.core.backend_io import blocking_io
@@ -292,11 +292,14 @@ class RagService:
         generation_started = time.perf_counter()
         provider = model = "system"
         answer, labels, failure = "", [], None
+        retry_after = 0
         try:
             draft, provider, model = await _collect_draft(messages, settings.chat_deadline_seconds)
             answer, labels, failure = _validate_draft(draft, chunk_map)
         except Exception as error:
             failure = generation_failure_reason(error)
+            if isinstance(error, GenerationFailure):
+                retry_after = error.retry_after
 
         yield {"type": "progress", "stage": "verifying"}
         verified = await _revalidate_evidence(chunk_map, user_id)
@@ -336,6 +339,16 @@ class RagService:
         if failure:
             logger.warning("rag.answer_failed reason=%s elapsed_ms=%d", failure,
                            round((time.perf_counter() - generation_started) * 1000))
+            if failure in {"provider_rate_limit", "provider_admission_denied", "provider_timeout"}:
+                if retry_after:
+                    delay = f"{retry_after} seconds" if retry_after <= 60 else f"{(retry_after + 59) // 60} minutes"
+                    message = f"Chat is rate limited. Try sending your question again in about {delay}."
+                elif failure == "provider_timeout":
+                    message = "Answer generation timed out. Send your question again or try a narrower question."
+                else:
+                    message = "Chat is busy. Wait a moment before sending your question again."
+                yield {"type": "error", "error": message}
+                return
             provider = model = "system"
             if verified and failure in _REPAIRABLE:
                 label, (result, _) = next(iter(verified.items()))

@@ -14,7 +14,8 @@ import uuid
 
 from qdrant_client.http import models as qmodels
 
-from app.ai.embedding_service import EmbeddingService
+from app.ai.embedding_profile import BGE, bge_point_id
+from app.ai.embedding_service import EmbeddingService, configured_embeddings
 from app.ai.qdrant_service import QdrantService
 from app.core.config import settings
 from app.repositories import chunk_repository, document_repository
@@ -29,8 +30,9 @@ class EvidenceUnavailable(RuntimeError):
 
 class RetrievalService:
     def __init__(self):
-        self.qdrant_service = QdrantService()
-        self.embedding_service = EmbeddingService()
+        self.local_embeddings = settings.embedding_provider == "bge"
+        self.qdrant_service = QdrantService(BGE) if self.local_embeddings else QdrantService()
+        self.embedding_service = configured_embeddings() if self.local_embeddings else EmbeddingService()
         self._embeddings: OrderedDict[tuple[str, str, bytes], tuple[float, tuple[float, ...]]] = OrderedDict()
         self._embedding_lock = Lock()
 
@@ -70,6 +72,7 @@ class RetrievalService:
             raise EvidenceUnavailable("Document evidence is temporarily unavailable.") from None
 
         authorized_generations = {}
+        vector_generations = {}
         requested_id = str(request.document_id) if request.document_id is not None else None
         for document in ready_documents:
             document_id = str(document.get("id"))
@@ -79,7 +82,11 @@ class RetrievalService:
                 require_owned_document_path(document, user_id=user_id, document_id=document_id)
             except InvalidStoragePath:
                 continue
-            authorized_generations[document_id] = document.get("ingestion_generation")
+            source_generation = document.get("ingestion_generation")
+            vector_generation = document.get("bge_generation") if self.local_embeddings else source_generation
+            if not self.local_embeddings or vector_generation:
+                authorized_generations[document_id] = source_generation
+                vector_generations[document_id] = vector_generation
 
         if not authorized_generations:
             return SearchResponse(results=[], query_time_ms=(time.perf_counter() - start_time) * 1000)
@@ -98,8 +105,9 @@ class RetrievalService:
                              content=row["content_preview"], document_title=row["document"].get("title") or "Document",
                              relevance_score=0.0)
                 for chunk_id in ids if (row := by_id.get(chunk_id))
-                and row["document_id"] == requested_id and row.get("qdrant_point_id") == chunk_id
+                and row["document_id"] == requested_id and (self.local_embeddings or row.get("qdrant_point_id") == chunk_id)
                 and row.get("ingestion_generation") == generation and (row.get("content_preview") or "").strip()
+                and (not self.local_embeddings or row["document"].get("bge_generation") == vector_generations[requested_id])
             ]
             return SearchResponse(results=results, query_time_ms=(time.perf_counter() - start_time) * 1000)
 
@@ -127,6 +135,15 @@ class RetrievalService:
                     match=qmodels.MatchAny(any=request.page_numbers)
                 )
             )
+
+        if self.local_embeddings:
+            # Bind each selected document to its own published generation before ranking.
+            must_conditions.append(qmodels.Filter(should=[
+                qmodels.Filter(must=[
+                    qmodels.FieldCondition(key="document_id", match=qmodels.MatchValue(value=doc)),
+                    qmodels.FieldCondition(key="ingestion_generation", match=qmodels.MatchValue(value=generation)),
+                ]) for doc, generation in vector_generations.items()
+            ]))
 
         search_filter = qmodels.Filter(must=must_conditions)
 
@@ -157,14 +174,17 @@ class RetrievalService:
                 document_id = str(uuid.UUID(str(payload.get("document_id"))))
             except ValueError:
                 continue
+            vector_generation = vector_generations.get(document_id)
+            expected_id = (bge_point_id(vector_generation, chunk_id) if self.local_embeddings and vector_generation
+                           else chunk_id)
             if (
-                point_id == chunk_id
+                point_id == expected_id
                 and payload.get("user_id") == user_id
                 and document_id in authorized_generations
-                and payload.get("ingestion_generation") == authorized_generations[document_id]
+                and payload.get("ingestion_generation") == vector_generation
                 and math.isfinite(point.score)
             ):
-                candidates.append((chunk_id, document_id, payload.get("ingestion_generation"), point.score))
+                candidates.append((chunk_id, document_id, authorized_generations[document_id], point.score))
 
         try:
             rows = chunk_repository.get_chunks_by_ids(
@@ -182,9 +202,10 @@ class RetrievalService:
             if (
                 not chunk
                 or chunk_id in seen
-                or chunk.get("qdrant_point_id") != chunk_id
+                or (not self.local_embeddings and chunk.get("qdrant_point_id") != chunk_id)
                 or chunk.get("document_id") != document_id
                 or chunk.get("ingestion_generation") != generation
+                or (self.local_embeddings and chunk["document"].get("bge_generation") != vector_generations[document_id])
                 or (request.page_numbers and chunk.get("page_number") not in request.page_numbers)
                 or not (chunk.get("content_preview") or "").strip()
             ):

@@ -17,7 +17,7 @@ from app.schemas.chat import (
     SearchRequest,
     SearchResponse,
 )
-from app.services.quota_service import acquire_stream, admit_request, release_stream
+from app.services.quota_service import acquire_stream, admit_request, groq_budget_ready, release_stream
 from app.services.rag_service import rag_service
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 
@@ -26,8 +26,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def require_legacy_model_pipeline() -> None:
-    if not settings.allow_legacy_model_pipeline:
+def require_model_pipeline(user_id: str, *, generation: bool = False) -> None:
+    allowed = settings.allow_legacy_model_pipeline
+    if settings.embedding_provider == "bge":
+        scoped = not settings.bge_canary_users or uuid.UUID(user_id) in settings.bge_canary_users
+        allowed = settings.bge_allow_chat and settings.quota_enabled and scoped
+        if generation:
+            scope = settings.groq_document_scope
+            allowed = allowed and groq_budget_ready() and (
+                scope == "authorized_documents" or (scope == "synthetic_canary" and bool(settings.bge_canary_users))
+            )
+    if not allowed:
         raise HTTPException(503, "Private document search and chat are unavailable during the public demo.")
 
 
@@ -109,7 +118,7 @@ def semantic_search(
     request: SearchRequest,
     user_id: str = Depends(get_current_user)
 ):
-    require_legacy_model_pipeline()
+    require_model_pipeline(user_id)
     admit_request("search", user_id)
     try:
         return retrieval_service.search(user_id, request)
@@ -125,7 +134,7 @@ async def send_message_stream(
     request: RagRequest,
     user_id: str = Depends(get_current_user)
 ):
-    require_legacy_model_pipeline()
+    require_model_pipeline(user_id, generation=True)
     convo = await run_in_threadpool(conversation_repository.get_conversation_by_id, conversation_id, user_id)
     if not convo:
         raise HTTPException(status_code=404, detail="Conversation not found")

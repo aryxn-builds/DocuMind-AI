@@ -20,6 +20,7 @@ from app.core.backend_io import blocking_io
 from app.repositories import conversation_repository, message_repository, chunk_repository
 from app.schemas.chat import RagRequest, SearchRequest, SearchResult
 from app.services.answer_format import citation_failure, format_answer, markdown_complete
+from app.services.quota_service import QUALIFIED_GROQ_MODEL
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 from app.ai.query_router import query_router
 
@@ -180,7 +181,7 @@ class RagService:
             depth_text += (
                 " Start with a short explanation of the document. Describe its objectives, "
                 "method, findings and conclusion when evidenced. Identify requested sections "
-                "missing from the evidence. Keep each factual claim next to its source."
+                "missing from the evidence. Cite the opening explanation as well as each factual section."
             )
 
         system_prompt = (
@@ -269,6 +270,22 @@ class RagService:
             "role": "user",
             "content": json.dumps(question, ensure_ascii=False),
         })
+        if settings.embedding_provider == "bge":
+            # Keep representative pages under the same conservative reservation as the gateway.
+            # Include room for the one possible citation repair instruction.
+            tokens = settings.provider_free_budgets.get(f"groq/{QUALIFIED_GROQ_MODEL}", {}).get("tokens_per_minute", 0)
+            input_limit = min(settings.generation_input_bytes, tokens - settings.generation_output_tokens)
+            for snippet in snippets:
+                snippet["excerpt"] = snippet["excerpt"][:460]
+            for _ in range(len(snippets) + 1):
+                messages[-1]["content"] = json.dumps(question, ensure_ascii=False)
+                estimated = sum(len(message["content"].encode()) for message in messages) + 384
+                if estimated <= input_limit or not snippets:
+                    break
+                chunk_map.pop(snippets.pop()["source"])
+            if not snippets:
+                yield {"type": "error", "error": "This request exceeds the available inference budget."}
+                return
 
         # Buffer a bounded answer until its citations and persistence are verified.
         yield {"type": "progress", "stage": "generating"}

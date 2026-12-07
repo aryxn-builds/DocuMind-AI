@@ -15,9 +15,11 @@ import httpx
 from qdrant_client.http.exceptions import ResponseHandlingException
 
 from app.ai.processing_orchestrator import InvalidDocument, LeaseLost, ProcessingOrchestrator
+from app.ai.embedding_profile import BGE
 from app.ai.qdrant_service import QdrantService, VectorSchemaMismatch
 from app.core.config import settings
 from app.repositories import job_repository
+from app.embedding_migration import migrate_document
 from app.services.quota_service import QuotaDenied
 
 logger = logging.getLogger(__name__)
@@ -114,10 +116,16 @@ def execute_job(job: dict) -> None:
             lambda record: record.name in {__name__, "app.ai.processing_orchestrator"}
         )
     try:
-        if not settings.gemini_api_key:
+        if settings.embedding_provider == "gemini" and not settings.gemini_api_key:
             _record_failure(job, "invalid_config", False)
             return
-        ProcessingOrchestrator().run(job)
+        if job.get("embedding_migration"):
+            if settings.embedding_provider != "bge":
+                _record_failure(job, "invalid_config", False)
+                return
+            migrate_document(job, QdrantService(BGE))
+        else:
+            ProcessingOrchestrator().run(job)
     except LeaseLost:
         logger.info("ingestion.lease_lost job=%s", job["job_id"])
     except Exception as error:
@@ -138,8 +146,19 @@ def _stop_child(process: multiprocessing.Process) -> None:
         process.join()
 
 
+def _verify_local_encoder() -> None:
+    from app.ai.bge_embedding import bge_embeddings
+
+    try:
+        bge_embeddings.embed_query("DocuMind worker startup check")
+    except Exception as error:
+        logger.error("ingestion.encoder_start_failed error_type=%s", type(error).__name__)
+        raise SystemExit(1) from None
+
+
 def run_worker(stop: threading.Event) -> None:
-    if not settings.allow_legacy_model_pipeline:
+    local_embeddings = settings.embedding_provider == "bge"
+    if not local_embeddings and not settings.allow_legacy_model_pipeline:
         raise RuntimeError("The legacy model pipeline is disabled.")
     context = multiprocessing.get_context("spawn")
     active: dict[str, ActiveAttempt] = {}
@@ -151,9 +170,21 @@ def run_worker(stop: threading.Event) -> None:
 
     if settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled:
         raise RuntimeError("The dedicated worker requires ingestion mode and quota enforcement.")
-    if not settings.gemini_api_key or not settings.provider_free_budgets.get("gemini/gemini-embedding-2"):
+    if not local_embeddings and (not settings.gemini_api_key
+                                 or not settings.provider_free_budgets.get("gemini/gemini-embedding-2")):
         raise RuntimeError("The dedicated worker requires a configured embedding provider budget.")
-    vectors.verify_ingestion()
+    bge_vectors = QdrantService(BGE) if local_embeddings else None
+    (bge_vectors or vectors).verify_ingestion()
+    if local_embeddings:
+        verifier = context.Process(target=_verify_local_encoder, daemon=True)
+        verifier.start()
+        try:
+            verifier.join(timeout=60)
+            if verifier.exitcode != 0:
+                raise RuntimeError("The local BGE encoder could not be verified.")
+        finally:
+            _stop_child(verifier)
+            verifier.close()
     next_advertisement = 0.0
 
     try:
@@ -248,6 +279,10 @@ def run_worker(stop: threading.Event) -> None:
                     task = job_repository.claim_cleanup()
                     if task:
                         generation = None if task["whole_document"] else task["id"]
+                        if bge_vectors:
+                            bge_vectors.delete_by_document(
+                                task["document_id"], task["user_id"], generation=generation
+                            )
                         vectors.delete_by_document(
                             task["document_id"], task["user_id"], generation=generation
                         )

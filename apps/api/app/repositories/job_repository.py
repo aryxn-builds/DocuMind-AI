@@ -42,17 +42,17 @@ def control(document_id: UUID, user_id: str, action: str) -> dict:
 
 
 def claim() -> dict | None:
-    return _rpc(
-        "claim",
-        p_lease_seconds=settings.ingestion_lease_seconds,
-        p_user_limit=settings.ingestion_user_concurrency,
-    )
+    params = dict(p_lease_seconds=settings.ingestion_lease_seconds, p_user_limit=settings.ingestion_user_concurrency)
+    job = _rpc("claim", **params)
+    if job is None and settings.embedding_provider == "bge":
+        return _rpc("claim_bge_migration", **params)
+    return job
 
 
 def heartbeat(job: dict) -> bool:
     return (
         _rpc(
-            "heartbeat",
+            "heartbeat_bge_migration" if job.get("embedding_migration") else "heartbeat",
             p_job=job["job_id"],
             p_attempt=job["attempt_id"],
             p_lease_seconds=settings.ingestion_lease_seconds,
@@ -74,6 +74,11 @@ def finish(
     error: str | None = None,
     delay: int | None = None,
 ) -> bool:
+    if job.get("embedding_migration"):
+        return finish_migration(job, delay=delay)
+    if settings.embedding_provider == "bge" and error is None:
+        return _rpc("finish_bge", p_job=job["job_id"], p_attempt=job["attempt_id"],
+                    p_chunks=chunks, p_page_count=pages, p_metadata=metadata) is True
     return (
         _rpc(
             "finish",
@@ -122,8 +127,22 @@ def get_job_by_document(document_id: UUID, user_id: str) -> dict | None:
 
 
 def advertise_worker() -> None:
-    _rpc("advertise_worker")
+    _rpc("advertise_bge_worker" if settings.embedding_provider == "bge" else "advertise_worker")
 
 
 def worker_available() -> bool:
-    return _rpc("worker_available") is True
+    return _rpc("bge_worker_available" if settings.embedding_provider == "bge" else "worker_available") is True
+
+
+def finish_migration(job: dict, *, chunk_ids: list[str] | None = None, delay: int | None = None) -> bool:
+    return _rpc("finish_bge_migration", p_job=job["job_id"], p_attempt=job["attempt_id"],
+                p_chunk_ids=chunk_ids, p_delay_seconds=delay) is True
+
+
+def enqueue_migration(document_id: UUID, user_id: UUID) -> bool:
+    return _rpc("enqueue_bge_migration", p_document=str(document_id), p_user=str(user_id)) is True
+
+
+def unpublish_migration(document_id: UUID, user_id: UUID, generation: UUID) -> bool:
+    return _rpc("unpublish_bge_migration", p_document=str(document_id), p_user=str(user_id),
+                p_generation=str(generation)) is True

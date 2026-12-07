@@ -49,9 +49,13 @@ def sanitize_filename(filename: str) -> str:
     return filename
 
 
-def ingestion_available() -> bool:
-    if (not settings.allow_legacy_model_pipeline
-            or settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled):
+def ingestion_available(user_id: str | None = None) -> bool:
+    enabled = settings.allow_legacy_model_pipeline
+    if settings.embedding_provider == "bge":
+        enabled = settings.bge_allow_uploads and (not settings.bge_canary_users or (
+            user_id is not None and uuid.UUID(user_id) in settings.bge_canary_users
+        ))
+    if not enabled or settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled:
         return False
     try:
         return job_repository.worker_available()
@@ -65,6 +69,8 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
     Validates the file request, generates a signed upload URL,
     and inserts a 'pending' document record into the database.
     """
+    if settings.embedding_provider == "bge" and request.file_type.startswith("image/"):
+        raise HTTPException(400, "Image uploads require OCR, which is unavailable.")
     if request.file_size_bytes > settings.max_file_size_mb * 1024**2:
         raise HTTPException(413, "File exceeds the configured upload size limit.")
 
@@ -194,6 +200,8 @@ def _transition(result: dict, document_id: uuid.UUID) -> DocumentRegisterRespons
 
 
 def register_document(user_id: str, request: DocumentRegisterRequest) -> DocumentRegisterResponse:
+    if settings.embedding_provider == "bge" and request.file_type.startswith("image/"):
+        raise HTTPException(400, "Image uploads require OCR, which is unavailable.")
     doc = document_repository.get_document_by_id(request.document_id, user_id)
     if not doc:
         raise HTTPException(404, "Document not found.")
@@ -271,7 +279,7 @@ def list_documents(
 
     # TODO: 'total' is required by response model but repository does not return it.
     # Return count of this page for now.
-    available = ingestion_available()
+    available = ingestion_available(user_id)
     return DocumentListResponse(
         documents=documents,
         next_cursor=next_cursor,

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Protocol
 
 from app.ai.models import Chunk
 from app.core.config import settings
@@ -33,6 +34,22 @@ logger = logging.getLogger(__name__)
 # gemini-embedding-2 is the official production model.
 # We explicitly specify output_dimensionality=768 to match Qdrant.
 GEMINI_EMBEDDING_MODEL = "gemini-embedding-2"
+
+
+class EmbeddingProvider(Protocol):
+    model_name: str
+
+    def embed_query(self, query: str) -> list[float]: ...
+
+    def embed(self, chunks: list[Chunk], *, attempts: int = 1) -> list[tuple[Chunk, list[float]]]: ...
+
+
+def configured_embeddings() -> EmbeddingProvider:
+    if settings.embedding_provider == "bge":
+        from app.ai.bge_embedding import bge_embeddings
+
+        return bge_embeddings
+    return EmbeddingService()
 
 # Maximum texts per embed_content call (Gemini API limit: 250).
 

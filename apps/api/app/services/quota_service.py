@@ -12,6 +12,22 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+QUALIFIED_GROQ_MODEL = "qwen/qwen3.8-27b"
+GROQ_FREE_BUDGET = {
+    "requests_per_minute": 24,
+    "requests_per_day": 800,
+    "tokens_per_minute": 6400,
+    "tokens_per_day": 160_000,
+}
+
+
+def groq_budget_ready() -> bool:
+    policy = settings.provider_free_budgets.get(f"groq/{QUALIFIED_GROQ_MODEL}", {})
+    return (settings.quota_enabled and bool(settings.groq_api_key) and settings.default_llm_provider == "groq"
+            and settings.groq_model == QUALIFIED_GROQ_MODEL and not settings.groq_fallback_model
+            and settings.generation_output_tokens <= 2500
+            and all(0 < policy.get(key, 0) <= maximum for key, maximum in GROQ_FREE_BUDGET.items()))
+
 
 @dataclass
 class QuotaDenied(Exception):

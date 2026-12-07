@@ -2,13 +2,13 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncGenerator
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from typing import Any
 
 from app.ai.tracer import observe
 from app.core.backend_io import blocking_io
 from app.core.config import settings
-from app.services.quota_service import QuotaDenied, reserve_provider
+from app.services.quota_service import QUALIFIED_GROQ_MODEL, QuotaDenied, groq_budget_ready, reserve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,10 @@ class AIGateway:
         self, messages: list[dict[str, Any]], *, model: str | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         provider = self.provider
+        if settings.embedding_provider == "bge" and (not groq_budget_ready() or provider != "groq"
+                or self.groq_model != QUALIFIED_GROQ_MODEL or self.groq_fallback_model
+                or settings.groq_document_scope == "disabled"):
+            raise GenerationFailure("provider_admission_denied")
         if provider == "groq" and self.groq_api_key:
             stream = self._stream_groq
             models = (self.groq_model, self.groq_fallback_model)
@@ -112,6 +116,11 @@ class AIGateway:
                 if reason in {"provider_unavailable", "provider_timeout", "provider_rate_limit",
                               "empty_generation", "model_unavailable"}:
                     delay = 300 if reason == "model_unavailable" else 15
+                    if reason == "provider_rate_limit":
+                        response = getattr(error, "response", None)
+                        retry_after = getattr(response, "headers", {}).get("Retry-After", "")
+                        if retry_after.isdecimal():
+                            delay = min(86400, max(delay, int(retry_after)))
                     self._cooldowns[key] = (time.monotonic() + delay, reason)
                 if reason in {"provider_authentication", "provider_permission"}:
                     for configured in filter(None, models):
@@ -139,18 +148,35 @@ class AIGateway:
             
         use_model = model or self.groq_model
         estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
-        if estimated > settings.generation_input_bytes:
+        private_bge = settings.embedding_provider == "bge"
+        if private_bge:
+            # UTF-8 bytes conservatively bound text tokens. Reserve framing and the entire completion.
+            estimated += 64 + 16 * len(messages)
+        policy = settings.provider_free_budgets.get(f"groq/{use_model}", {})
+        if (estimated > settings.generation_input_bytes or (private_bge and
+                estimated + settings.generation_output_tokens > policy.get("tokens_per_minute", 0))):
             raise GenerationFailure("generation_input_too_large")
         await blocking_io(reserve_provider, "groq", use_model, estimated + settings.generation_output_tokens)
-        stream = await self.groq_client.chat.completions.create(
-            messages=messages,
-            model=use_model,
-            temperature=0.1,
-            max_completion_tokens=settings.generation_output_tokens,
-            stream=True
-        )
         finished = False
-        async with stream:
+        params = dict(messages=messages, model=use_model, temperature=0.1,
+                      max_completion_tokens=settings.generation_output_tokens, stream=True)
+        async with AsyncExitStack() as stack:
+            completions = self.groq_client.chat.completions
+            if private_bge:
+                response = await stack.enter_async_context(
+                    completions.with_streaming_response.create(**params, service_tier="on_demand", store=False)
+                )
+                for header, budget, ceiling in (
+                    ("x-ratelimit-limit-requests", "requests_per_day", 1000),
+                    ("x-ratelimit-limit-tokens", "tokens_per_minute", 8000),
+                ):
+                    value = response.headers.get(header, "")
+                    if not value.isdecimal() or not policy[budget] <= int(value) <= ceiling:
+                        raise GenerationFailure("provider_permission")
+                stream = await response.parse()
+            else:
+                stream = await completions.create(**params)
+            await stack.enter_async_context(stream)
             async for chunk in stream:
                 if not chunk.choices:
                     continue

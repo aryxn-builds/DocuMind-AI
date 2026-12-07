@@ -4,6 +4,7 @@ from supabase import Client
 
 from app.ai.models import Chunk
 from app.core.backend_io import backend_client
+from app.core.config import settings
 from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,24 @@ def chunk_records(chunks: list[Chunk]) -> list[dict]:
     ]
 
 
+def migration_chunks(document_id: str, user_id: str, source_generation: str | None):
+    """Page through exactly the canonical evidence of the authorized source generation."""
+    cursor = None
+    while True:
+        query = (_client().table(TABLE).select("id,chunk_index,chunk_type,content_preview,page_number")
+                 .eq("document_id", document_id).eq("user_id", user_id).order("id").limit(100))
+        query = (query.is_("ingestion_generation", "null") if source_generation is None
+                 else query.eq("ingestion_generation", source_generation))
+        rows = (query.gt("id", cursor) if cursor else query).execute().data
+        if not rows:
+            return
+        for row in rows:
+            yield Chunk(chunk_id=row["id"], document_id=document_id, user_id=user_id,
+                        chunk_index=row["chunk_index"], chunk_type=row["chunk_type"],
+                        content=row["content_preview"] or "", page_number=row["page_number"])
+        cursor = rows[-1]["id"]
+
+
 def insert_chunks(chunks: list[Chunk]):
     if not chunks:
         return
@@ -109,12 +128,15 @@ def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
     """Load current chunk evidence and its authoritative parent in one request."""
     if not chunk_ids:
         return []
+    document_fields = "id,user_id,title,status,file_path,ingestion_generation"
+    if settings.embedding_provider == "bge":
+        document_fields += ",bge_generation"
     response = (
         _client()
         .table(TABLE)
         .select(
             "id,document_id,user_id,qdrant_point_id,chunk_type,page_number,content_preview,ingestion_generation,"
-            "document:documents!inner(id,user_id,title,status,file_path,ingestion_generation)"
+            f"document:documents!inner({document_fields})"
         )
         .in_("id", chunk_ids)
         .eq("user_id", user_id)
@@ -128,6 +150,8 @@ def get_chunks_by_ids(chunk_ids: list[str], user_id: str) -> list[dict]:
         if row.get("user_id") != user_id or not isinstance(parent, dict) or parent.get("status") != "ready":
             continue
         if row.get("ingestion_generation") != parent.get("ingestion_generation"):
+            continue
+        if settings.embedding_provider == "bge" and not parent.get("bge_generation"):
             continue
         try:
             require_owned_document_path(parent, user_id=user_id, document_id=row.get("document_id"))

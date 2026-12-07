@@ -9,6 +9,11 @@ RUN python -m pip install --no-cache-dir --upgrade pip==26.3 \
 FROM dependencies AS qualification-dependencies
 RUN python -m pip install --no-cache-dir --target /qualification pytest==9.0.2 pytest-asyncio==1.4.0
 
+FROM dependencies AS bge-artifacts
+COPY app/ai/embedding_profile.py ./app/ai/embedding_profile.py
+COPY scripts/prepare_bge.py ./scripts/prepare_bge.py
+RUN PYTHONPATH=/build python scripts/prepare_bge.py /model
+
 FROM dependencies AS runtime-security
 # Supply the Debian security update that the pinned Distroless base lacks.
 # Keep the official control record and file checksum inventory for Trivy.
@@ -77,6 +82,7 @@ COPY --from=python-runtime /opt/cpython/bin/python3.13 /opt/cpython/bin/python3.
 COPY --from=python-runtime /opt/cpython/lib/libpython3.13.so.1.0 /opt/cpython/lib/libpython3.13.so.1.0
 COPY --from=python-runtime /opt/cpython/lib/python3.13/ /opt/cpython/lib/python3.13/
 COPY --from=dependencies /install/lib/python3.13/site-packages/ /opt/python/
+COPY --from=bge-artifacts /model/ /opt/bge/
 COPY app ./app
 
 ENV PYTHONPATH=/app:/opt/python \

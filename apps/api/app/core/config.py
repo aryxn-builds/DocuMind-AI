@@ -6,6 +6,7 @@ Never hardcode secrets here.
 """
 
 from typing import Literal
+from uuid import UUID
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
@@ -148,6 +149,12 @@ class Settings(BaseSettings):
     legacy_ingestion_enabled: bool = False
     ingestion_execution_mode: Literal["dedicated_worker", "disabled"] = "disabled"
     allow_legacy_model_pipeline: bool = False
+    embedding_provider: Literal["gemini", "bge"] = "gemini"
+    bge_artifact_dir: str = "/opt/bge"
+    bge_allow_uploads: bool = False
+    bge_allow_chat: bool = False
+    bge_canary_users: set[UUID] = Field(default_factory=set)
+    groq_document_scope: Literal["disabled", "synthetic_canary", "authorized_documents"] = "disabled"
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
     ingestion_user_concurrency: int = Field(default=1, ge=1, le=4)
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)

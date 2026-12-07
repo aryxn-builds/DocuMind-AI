@@ -23,8 +23,8 @@ from app.services.quota_service import admit_request
 router = APIRouter()
 
 
-def require_ingestion_enabled() -> None:
-    if not document_service.ingestion_available():
+def require_ingestion_enabled(user_id: str) -> None:
+    if not document_service.ingestion_available(user_id):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Document ingestion is temporarily unavailable.",
@@ -102,7 +102,7 @@ def get_signed_url(
     The response includes the `file_path` you must use when uploading, as well as the
     `document_id` to use during the registration step.
     """
-    require_ingestion_enabled()
+    require_ingestion_enabled(user_id)
     admit_request("upload", user_id, request.file_size_bytes)
     return document_service.get_upload_url(user_id=user_id, request=request)
 
@@ -118,14 +118,14 @@ def register_document(
     user_id: str = Depends(get_current_user),
 ):
     """Verify the upload and durably register one ingestion job."""
-    require_ingestion_enabled()
+    require_ingestion_enabled(user_id)
     admit_request("register", user_id)
     return document_service.register_document(user_id=user_id, request=request)
 
 
 @router.post("/{document_id}/retry", response_model=DocumentRegisterResponse)
 def retry_document(document_id: uuid.UUID, user_id: str = Depends(get_current_user)):
-    require_ingestion_enabled()
+    require_ingestion_enabled(user_id)
     admit_request("retry", user_id)
     return document_service.control_ingestion(user_id, document_id, "retry")
 

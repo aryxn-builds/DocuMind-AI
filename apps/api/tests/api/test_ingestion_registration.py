@@ -29,7 +29,7 @@ def registration(monkeypatch):
     monkeypatch.setattr(document_service.storage_service, "get_uploaded_object", storage)
     enqueue = Mock(return_value={"result": "ok", "job_id": job_id, "status": "queued"})
     monkeypatch.setattr(document_service.job_repository, "enqueue", enqueue)
-    monkeypatch.setattr(document_service, "ingestion_available", lambda: True)
+    monkeypatch.setattr(document_service, "ingestion_available", lambda _user_id: True)
     app.dependency_overrides[get_current_user] = lambda: user_id
     return TestClient(app), data, doc, storage, enqueue, job_id
 
@@ -70,7 +70,7 @@ def test_retry_and_cancel_require_a_token():
 
 def test_worker_gate_stops_before_signing_or_registration(monkeypatch, registration):
     client, data, _, _, enqueue, _ = registration
-    monkeypatch.setattr(document_service, "ingestion_available", lambda: False)
+    monkeypatch.setattr(document_service, "ingestion_available", lambda _user_id: False)
     sign = Mock()
     monkeypatch.setattr(document_service.storage_service, "generate_signed_upload_url", sign)
     result = client.post("/api/v1/documents/signed-url", json={

@@ -24,6 +24,8 @@ begin
             'application/pdf',10,'ready',10);
     insert into public.document_chunks(id,document_id,user_id,chunk_index,page_number,content_preview,qdrant_point_id)
     values (chunk,doc,owner_id,0,10,'Synthetic conclusion',chunk::text);
+    insert into public.document_chunks(document_id,user_id,chunk_index,page_number,content_preview,qdrant_point_id)
+    values (doc,owner_id,1,10,E' \n\t',gen_random_uuid()::text);
     insert into public.conversations(id,user_id,document_id) values(convo,owner_id,doc);
     insert into public.messages(id,user_id,conversation_id,role,content) values(msg,owner_id,convo,'assistant','Synthetic conclusion.');
     insert into public.citations(message_id,user_id,document_chunk_id,document_id,page_number)

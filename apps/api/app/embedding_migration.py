@@ -24,12 +24,13 @@ def migrate_document(job: dict, vectors: QdrantService) -> None:
     ids = []
     source = chunk_repository.migration_chunks(document, owner, job["source_generation"])
     for group in batched(source, 32):
-        if any(not chunk.content.strip() for chunk in group):
-            raise InvalidDocument("A source chunk has no canonical evidence text.")
+        batch = [chunk for chunk in group if chunk.content.strip()]
+        if not batch:
+            continue
         fence()
-        encoded = bge_embeddings.embed(list(group))
+        encoded = bge_embeddings.embed(batch)
         vectors.upsert(encoded, owner, generation=generation, before_batch=fence)
-        ids.extend(chunk.chunk_id for chunk in group)
+        ids.extend(chunk.chunk_id for chunk in batch)
     if not ids:
         raise InvalidDocument("The source generation has no canonical evidence text.")
     fence()

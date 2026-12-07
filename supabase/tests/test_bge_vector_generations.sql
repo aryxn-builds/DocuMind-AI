@@ -6,6 +6,8 @@ declare
     owner_id uuid := gen_random_uuid();
     other_id uuid := gen_random_uuid();
     doc uuid := gen_random_uuid();
+    other_doc uuid := gen_random_uuid();
+    owned_pending uuid := gen_random_uuid();
     chunk uuid := gen_random_uuid();
     convo uuid := gen_random_uuid();
     msg uuid := gen_random_uuid();
@@ -13,6 +15,7 @@ declare
     job_id uuid;
     expired_id uuid;
     current_id uuid;
+    name text;
 begin
     insert into auth.users(id,email,raw_user_meta_data) values
         (owner_id,'bge-owner@example.invalid','{}'), (other_id,'bge-other@example.invalid','{}');
@@ -73,6 +76,37 @@ begin
     if not exists(select 1 from public.documents where id=doc and bge_generation is null and status='ready')
         or not exists(select 1 from public.ingestion_vector_cleanup where id=current_id and user_id=owner_id) then
         raise exception 'BGE rollback failed';
+    end if;
+
+    insert into public.documents(id,user_id,title,original_filename,file_path,file_type,file_size_bytes)
+    values (other_doc,other_id,'foreign','foreign.pdf',other_id || '/' || other_doc || '/foreign.pdf','application/pdf',10),
+           (owned_pending,owner_id,'owned','owned.pdf',owner_id || '/' || owned_pending || '/owned.pdf','application/pdf',10);
+    perform public.ingestion_enqueue(other_doc,other_id,other_id || '/' || other_doc || '/foreign.pdf',null,2);
+    perform public.ingestion_enqueue(owned_pending,owner_id,owner_id || '/' || owned_pending || '/owned.pdf',null,2);
+    perform public.ingestion_advertise_bge_worker(array[owner_id]);
+    if public.ingestion_bge_worker_available(array[other_id])
+        or public.ingestion_bge_worker_available(array[]::uuid[])
+        or not public.ingestion_bge_worker_available(array[owner_id]) then
+        raise exception 'A canary heartbeat was advertised to another worker scope';
+    end if;
+    job := public.ingestion_claim_canary(60,1,array[owner_id]);
+    if (job->>'document_id')::uuid is distinct from owned_pending
+        or not exists(select 1 from public.documents where id=other_doc and status='queued') then
+        raise exception 'Canary scope claimed a foreign queued document';
+    end if;
+    job_id := (job->>'job_id')::uuid;
+    current_id := (job->>'attempt_id')::uuid;
+    foreach name in array array['parsing','enriching','chunking','summarizing','embedding','indexing','persisting'] loop
+        if not public.ingestion_progress(job_id,current_id,name) then raise exception 'Expected ingestion stage rejected'; end if;
+    end loop;
+    if not public.ingestion_finish_bge(job_id,current_id,
+        jsonb_build_array(jsonb_build_object('id',gen_random_uuid(),'chunk_index',0,'chunk_type','text','page_number',1,
+          'content_preview','Canonical synthetic excerpt')),1,'{}') then
+        raise exception 'New BGE ingestion did not finalize';
+    end if;
+    if not exists(select 1 from public.documents where id=owned_pending and status='ready'
+                  and bge_generation=current_id and ingestion_generation=current_id) then
+        raise exception 'BGE ingestion published without a matching ready scope';
     end if;
 end;
 $$;

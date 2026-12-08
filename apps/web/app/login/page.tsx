@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { login } from './actions'
 import { ArrowLeft } from 'lucide-react'
 import { PasswordInput } from '@/components/PasswordInput'
+import { signupAvailable } from '@/utils/supabase/email-auth'
 
 export default async function LoginPage({
   searchParams,
@@ -94,16 +95,13 @@ export default async function LoginPage({
               </AuthChallenge>
             </form>
 
-            <p className="mt-4 text-center text-sm"><Link className="underline" href="/verify-email">Resend verification email</Link></p>
-            <div className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
-              Don&apos;t have an account?{' '}
-              <Link
-                href="/signup"
-                className="font-medium text-zinc-900 hover:text-zinc-700 dark:text-zinc-200 dark:hover:text-zinc-50 transition-colors"
-              >
-                Sign up
-              </Link>
-            </div>
+            {signupAvailable && (
+              <div className="mt-4 flex justify-center gap-4 text-sm">
+                <Link className="underline" href="/verify-email">Resend verification email</Link>
+                <Link className="underline" href="/signup">Sign up</Link>
+              </div>
+            )}
+            <p className="mt-4 text-center text-sm"><Link className="underline" href="/demo">Try the preset demo</Link></p>
           </div>
         </div>
       </main>

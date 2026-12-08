@@ -72,7 +72,7 @@ export default async function DashboardPage({
           </>
         ) : (
           <>
-            {publicDemoAvailable && <Link href="/dashboard?demo=1" prefetch={false} className="mb-4 inline-block text-sm underline">Try the preset demo</Link>}
+            <Link href="/demo" prefetch={false} className="mb-4 inline-block text-sm underline">Try the preset demo</Link>
             <Suspense fallback={<p role="status" className="py-12 text-sm text-zinc-500">Loading your documents…</p>}>
               <DocumentLibrary supabase={supabase} ownerId={user.id} />
             </Suspense>

@@ -250,6 +250,22 @@ async function run() {
       await profileWorkspace({ login, accounts, docs, conversations, web, fixtureOrigin, fixtureRequests });
       return;
     }
+    const recruiter = await openPage(390);
+    const demoRequests = [];
+    recruiter.on('request', request => demoRequests.push(new URL(request.url()).origin));
+    await recruiter.goto(web + '/demo');
+    await recruiter.getByRole('heading', { name: 'Preset document demo' }).waitFor();
+    await recruiter.getByRole('button', { name: 'What is the trial schedule?' }).click();
+    const citation = recruiter.getByRole('link', { name: /Harbor Garden.*page 1/i });
+    assert.equal(await citation.getAttribute('href'), '/demo/harbor-garden.pdf#page=1');
+    await recruiter.getByRole('button', { name: 'What is the trial budget?' }).click();
+    await recruiter.getByText('The demo document does not specify a budget.').waitFor();
+    assert(demoRequests.length && demoRequests.every(origin => origin === web));
+    assert.equal((await recruiter.request.get(web + '/demo/harbor-garden.pdf')).status(), 200);
+    await recruiter.goto(web + '/dashboard');
+    await recruiter.waitForURL('**/login');
+    await recruiter.close();
+    evidence.push('signed-out preset demo, bundled PDF citation, missing evidence and protected dashboard');
     const signup = await openPage(390);
     await signup.goto(web + '/signup');
     await signup.locator('input[name=fullName]').fill('Synthetic Canary');

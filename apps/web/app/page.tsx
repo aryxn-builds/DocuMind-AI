@@ -1,6 +1,7 @@
 import Link from 'next/link'
-import { FileText, Search, Shield, Zap, CheckCircle2, MessageSquare, Database, ArrowRight } from 'lucide-react'
+import { FileText, Search, Shield, CheckCircle2, MessageSquare, Database, ArrowRight } from 'lucide-react'
 import { createClient } from '@/utils/supabase/server'
+import { signupAvailable } from '@/utils/supabase/email-auth'
 
 export default async function HomePage() {
   const supabase = await createClient()
@@ -34,16 +35,16 @@ export default async function HomePage() {
               <>
                 <Link 
                   href="/login" 
-                  className="hidden sm:block text-sm font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
+                  className="text-sm font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
                 >
                   Sign In
                 </Link>
-                <Link 
+                {signupAvailable && <Link
                   href="/signup" 
                   className="bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-4 py-2 rounded-full text-sm font-medium transition-colors"
                 >
-                  Get Started
-                </Link>
+                  Sign Up
+                </Link>}
               </>
             )}
           </div>
@@ -67,32 +68,30 @@ export default async function HomePage() {
             </h1>
             
             <p className="text-lg md:text-xl text-zinc-600 dark:text-zinc-400 mb-10 max-w-2xl leading-relaxed">
-              Upload PDFs and other supported documents, let DocuMind understand them, and ask grounded questions with citations. No more skimming through endless pages.
+              Explore page-aware answers and citations with a sample document. Eligible accounts can upload their own text-based documents and ask questions with live AI.
             </p>
             
             <div className="flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
+              <Link
+                href="/demo"
+                className="w-full sm:w-auto bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center gap-2"
+              >
+                Try the preset demo <ArrowRight className="w-4 h-4" />
+              </Link>
               {user ? (
                 <Link 
                   href="/dashboard" 
-                  className="w-full sm:w-auto bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center gap-2"
+                  className="w-full sm:w-auto border border-zinc-200 dark:border-zinc-800 px-8 py-3.5 rounded-full text-base font-medium transition-colors hover:bg-zinc-100 dark:hover:bg-zinc-900"
                 >
                   Go to Dashboard <ArrowRight className="w-4 h-4" />
                 </Link>
               ) : (
-                <>
-                  <Link 
-                    href="/signup" 
-                    className="w-full sm:w-auto bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center gap-2"
-                  >
-                    Get Started <ArrowRight className="w-4 h-4" />
-                  </Link>
-                  <Link 
-                    href="/login" 
-                    className="w-full sm:w-auto bg-white text-zinc-900 border border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-950 dark:text-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-900 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center"
-                  >
-                    Sign In
-                  </Link>
-                </>
+                <Link
+                  href={signupAvailable ? '/signup' : '/login'}
+                  className="w-full sm:w-auto bg-white text-zinc-900 border border-zinc-200 hover:bg-zinc-50 dark:bg-zinc-950 dark:text-zinc-100 dark:border-zinc-800 dark:hover:bg-zinc-900 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center"
+                >
+                  {signupAvailable ? 'Create an account' : 'Sign in'}
+                </Link>
               )}
             </div>
           </div>
@@ -249,15 +248,15 @@ export default async function HomePage() {
         {/* Final CTA */}
         <section className="py-24 border-t border-zinc-200 dark:border-zinc-800">
           <div className="container mx-auto px-6 text-center">
-            <h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-6">Ready to unlock your documents?</h2>
+            <h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-6">See the sources behind an answer</h2>
             <p className="text-zinc-600 dark:text-zinc-400 mb-10 max-w-xl mx-auto">
-              Start asking questions and finding answers instantly. Secure, accurate, and lightning fast.
+              Try the preset questions and follow citations to the sample PDF.
             </p>
             <Link 
-              href="/signup" 
+              href="/demo"
               className="inline-flex items-center justify-center bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors"
             >
-              Start using DocuMind AI
+              Open the demo
             </Link>
           </div>
         </section>

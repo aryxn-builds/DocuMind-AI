@@ -324,9 +324,11 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Your Documents</h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-            {ingestionAccepting === false
-              ? 'Document ingestion is temporarily unavailable. You can still open ready documents.'
-              : 'Manage your indexed documents and uploads.'}
+            {ingestionAccepting === true
+              ? 'Manage your indexed documents and uploads.'
+              : ingestionAccepting === false
+                ? 'Uploads need an approved account and an online processing worker. You can still open ready documents.'
+                : 'Check upload availability to see if your account can upload now.'}
           </p>
         </div>
         
@@ -345,9 +347,9 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
             className="hidden"
             accept=".pdf,.docx,.png,.jpg,.jpeg"
           />
-          <button
+          {ingestionAccepting === true && <button
             onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading || ingestionAccepting !== true}
+            disabled={isUploading}
             className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 disabled:pointer-events-none disabled:opacity-50 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 h-10 px-6 py-2 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 shadow-sm"
           >
             {isUploading ? (
@@ -361,7 +363,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                 Upload Document
               </>
             )}
-          </button>
+          </button>}
         </div>
       </div>
 

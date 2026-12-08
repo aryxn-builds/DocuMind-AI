@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - run: npm ci --no-fund
       - run: npm audit --omit=dev --audit-level=high
-      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/AuthChallenge.tsx components/PublicDemo*.tsx app/dashboard app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
+      - run: npx eslint components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/InferenceAuthorization.tsx components/AuthChallenge.tsx components/PublicDemo*.tsx app/dashboard app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
       - run: npm run build
   scan:
     needs: frontend

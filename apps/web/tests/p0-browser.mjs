@@ -311,7 +311,11 @@ async function run() {
     await new Promise(resolve => setTimeout(resolve, 4500));
     assert.equal(listRequests, expectedLists, 'Polling stops after ready');
     evidence.push('upload-register-refresh-failure-retry-ready-terminal-polling');
+    inferenceGrants.set(doc.user_id, false);
     await owner.getByRole('link', { name: 'Ask AI' }).click();
+    await owner.getByRole('button', { name: 'Enable AI chat' }).click();
+    await owner.getByText('AI chat enabled.', { exact: true }).waitFor();
+    assert.equal(inferenceGrants.get(doc.user_id), true);
     if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
     await owner.locator('object[type="application/pdf"]').waitFor();
     if (width < 1024) await owner.getByRole('button', { name: 'Back to chat' }).click();
@@ -332,6 +336,8 @@ async function run() {
     await owner.waitForURL(url => url.searchParams.get('conversation') === ownedChat);
     await owner.reload();
     await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
+    await owner.getByText('Checking AI chat permission…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await owner.getByRole('button', { name: 'Enable AI chat' }).count(), 0);
     evidence.push('pdf-preview-create-chat-stream-citation-refresh');
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic cancellation');
     await owner.getByTitle('Send question').click();

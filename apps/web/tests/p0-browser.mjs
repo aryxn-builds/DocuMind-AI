@@ -250,22 +250,14 @@ async function run() {
       await profileWorkspace({ login, accounts, docs, conversations, web, fixtureOrigin, fixtureRequests });
       return;
     }
-    const recruiter = await openPage(390);
-    const demoRequests = [];
-    recruiter.on('request', request => demoRequests.push(new URL(request.url()).origin));
-    await recruiter.goto(web + '/demo');
-    await recruiter.getByRole('heading', { name: 'Preset document demo' }).waitFor();
-    await recruiter.getByRole('button', { name: 'What is the trial schedule?' }).click();
-    const citation = recruiter.getByRole('link', { name: /Harbor Garden.*page 1/i });
-    assert.equal(await citation.getAttribute('href'), '/demo/harbor-garden.pdf#page=1');
-    await recruiter.getByRole('button', { name: 'What is the trial budget?' }).click();
-    await recruiter.getByText('The demo document does not specify a budget.').waitFor();
-    assert(demoRequests.length && demoRequests.every(origin => origin === web));
-    assert.equal((await recruiter.request.get(web + '/demo/harbor-garden.pdf')).status(), 200);
-    await recruiter.goto(web + '/dashboard');
-    await recruiter.waitForURL('**/login');
-    await recruiter.close();
-    evidence.push('signed-out preset demo, bundled PDF citation, missing evidence and protected dashboard');
+    const visitor = await openPage(390);
+    await visitor.goto(web + '/demo');
+    await visitor.waitForURL(web + '/');
+    assert.equal(await visitor.getByRole('link', { name: /preset demo/i }).count(), 0);
+    await visitor.goto(web + '/dashboard');
+    await visitor.waitForURL('**/login');
+    await visitor.close();
+    evidence.push('retired demo redirects home and dashboard requires authentication');
     const signup = await openPage(390);
     await signup.goto(web + '/signup');
     await signup.locator('input[name=fullName]').fill('Synthetic Canary');
@@ -296,7 +288,8 @@ async function run() {
     for (const width of [1366, 390]) {
     const firstEmail = `browser-owner-${width}@example.test`;
     const owner = await login(firstEmail, width);
-    await owner.getByRole('button', { name: 'Check upload availability' }).click();
+    await owner.getByRole('button', { name: 'Upload Document' }).waitFor();
+    assert.equal(await owner.getByRole('button', { name: 'Check upload availability' }).count(), 0);
     await owner.locator('input[type=file]:enabled').waitFor({ state: 'attached' });
     evidence.push(`login and transient CAPTCHA recovery at ${width}px`);
     await owner.locator('input[type=file]').setInputFiles({
@@ -310,7 +303,6 @@ async function run() {
     assert.equal(await owner.locator('tbody time').textContent(), 'Dec 7, 2026');
     doc.status = 'failed';
     await owner.getByText('failed', { exact: true }).waitFor();
-    await owner.getByRole('button', { name: 'Check upload availability' }).click();
     await owner.getByRole('button', { name: 'Retry' }).click();
     await owner.getByText('Queued for a worker', { exact: true }).waitFor();
     doc.status = 'ready';
@@ -369,15 +361,15 @@ async function run() {
     owner.off('request', onRequest);
     assert.equal(sameDocumentRequests.length, 0, 'Switching and traversing conversation history stays client-side');
     evidence.push('conversation-switch-keeps-histories-separate');
-    await owner.getByText('External inference settings', { exact: true }).click();
-    await owner.getByRole('button', { name: 'Revoke Groq inference' }).click();
-    await owner.getByText('Groq inference revoked.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'AI chat permission' }).click();
+    await owner.getByRole('button', { name: 'Disable AI chat' }).click();
+    await owner.getByText('AI chat permission revoked.', { exact: true }).waitFor();
     await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic revoked request');
     await owner.getByTitle('Send question').click();
-    await owner.getByText('Chat is unavailable for this account. Check External inference settings.', { exact: true }).waitFor();
-    await owner.getByRole('button', { name: 'Allow Groq inference' }).click();
-    await owner.getByText('Groq inference authorized.', { exact: true }).waitFor();
+    await owner.getByText('Chat is unavailable. Check AI chat permission.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'Enable AI chat' }).click();
+    await owner.getByText('AI chat enabled.', { exact: true }).waitFor();
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic quota denial');
     await owner.getByTitle('Send question').click();
     await owner.getByText('Chat is rate limited. Try again in about 15 seconds.', { exact: true }).waitFor();

@@ -72,12 +72,6 @@ export default async function HomePage() {
             </p>
             
             <div className="flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
-              <Link
-                href="/demo"
-                className="w-full sm:w-auto bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors flex items-center justify-center gap-2"
-              >
-                Try the preset demo <ArrowRight className="w-4 h-4" />
-              </Link>
               {user ? (
                 <Link 
                   href="/dashboard" 
@@ -248,15 +242,15 @@ export default async function HomePage() {
         {/* Final CTA */}
         <section className="py-24 border-t border-zinc-200 dark:border-zinc-800">
           <div className="container mx-auto px-6 text-center">
-            <h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-6">See the sources behind an answer</h2>
+            <h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-6">Chat with your documents</h2>
             <p className="text-zinc-600 dark:text-zinc-400 mb-10 max-w-xl mx-auto">
-              Try the preset questions and follow citations to the sample PDF.
+              Upload a document, ask questions and verify answers with citations.
             </p>
             <Link 
-              href="/demo"
+              href={user ? '/dashboard' : signupAvailable ? '/signup' : '/login'}
               className="inline-flex items-center justify-center bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 px-8 py-3.5 rounded-full text-base font-medium transition-colors"
             >
-              Open the demo
+              {user ? 'Go to Dashboard' : signupAvailable ? 'Get started' : 'Sign in'}
             </Link>
           </div>
         </section>

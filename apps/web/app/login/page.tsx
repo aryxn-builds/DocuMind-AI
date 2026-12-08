@@ -101,7 +101,6 @@ export default async function LoginPage({
                 <Link className="underline" href="/signup">Sign up</Link>
               </div>
             )}
-            <p className="mt-4 text-center text-sm"><Link className="underline" href="/demo">Try the preset demo</Link></p>
           </div>
         </div>
       </main>

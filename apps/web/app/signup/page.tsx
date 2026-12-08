@@ -15,7 +15,6 @@ export default async function SignupPage({
   if (!signupAvailable) return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-6">
       <h1 className="text-2xl font-semibold">Registration is currently closed</h1>
-      <Link className="underline" href="/demo">Try the preset demo</Link>
       <Link className="underline" href="/login">Sign in with an existing account</Link>
     </main>
   )

@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-library'
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
-import { InferenceAuthorization } from './InferenceAuthorization'
 import { WorkspaceLink } from './WorkspaceLink'
 
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
@@ -23,9 +22,6 @@ const statusLabels: Record<string, string> = {
 const uploadMimeTypes: Record<string, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
 }
 
 function putFile(url: string, file: File, mimeType: string, progress: (value: number) => void) {
@@ -50,9 +46,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const [library, setLibrary] = useState(initialPage)
   const [page, setPage] = useState(0)
   const [libraryError, setLibraryError] = useState(initialPage === null ? 'Could not load your documents.' : null)
-  const [ingestionAccepting, setIngestionAccepting] = useState<boolean | null>(null)
-  const [checkingIngestion, setCheckingIngestion] = useState(false)
-  const ingestionCheck = useRef(false)
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const uploadInProgress = useRef(false)
@@ -74,7 +67,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
         currentOwner.current = false
         request.current?.abort()
         setLibrary(null)
-        setIngestionAccepting(null)
         setError(null)
         setLibraryError('Sign in again to view your documents.')
       }
@@ -111,32 +103,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       }
     }
   }, [ownerId, page, supabase])
-
-  const checkIngestion = async () => {
-    if (ingestionCheck.current) return
-    ingestionCheck.current = true
-    setCheckingIngestion(true)
-    setError(null)
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user.id !== ownerId) throw new Error('Sign in to check upload availability.')
-      const response = await fetch(`${API_URL}/api/v1/documents/?limit=1`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        signal: AbortSignal.timeout(12_000),
-      })
-      if (!response.ok) throw new Error('Upload availability could not be checked.')
-      const status = await response.json()
-      if (currentOwner.current) setIngestionAccepting(status.ingestion_accepting === true)
-    } catch {
-      if (currentOwner.current) {
-        setIngestionAccepting(null)
-        setError('Could not check upload availability. If the service is starting, try again shortly.')
-      }
-    } finally {
-      ingestionCheck.current = false
-      setCheckingIngestion(false)
-    }
-  }
 
   const hasActiveJob = documents.some(doc => activeStatuses.has(doc.status))
   useEffect(() => {
@@ -189,12 +155,12 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   }
 
   const handleUpload = async (file?: File) => {
-    if (!file || ingestionAccepting !== true || uploadInProgress.current) return
+    if (!file || !currentOwner.current || uploadInProgress.current) return
     const extension = file.name.split('.').at(-1)?.toLowerCase() ?? ''
     const mimeType = uploadMimeTypes[extension]
     if (!mimeType || (file.type && file.type !== mimeType) || file.size === 0 || file.size > 15 * 1024 ** 2) {
       if (fileInputRef.current) fileInputRef.current.value = ''
-      setError('Choose a non-empty PDF, DOCX, PNG or JPEG file up to 15 MB.')
+      setError('Choose a non-empty PDF or DOCX file up to 15 MB.')
       return
     }
 
@@ -223,7 +189,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       })
 
       if (!signedUrlRes.ok) {
-        if (signedUrlRes.status === 503) setIngestionAccepting(false)
         const errData = await signedUrlRes.json()
         throw new Error(errData.detail || 'Failed to get upload URL')
       }
@@ -251,7 +216,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       })
 
       if (!registerRes.ok) {
-        if (registerRes.status === 503) setIngestionAccepting(false)
         const errData = await registerRes.json()
         throw new Error(errData.detail || 'Failed to register document')
       }
@@ -324,30 +288,20 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">Your Documents</h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-            {ingestionAccepting === true
-              ? 'Manage your indexed documents and uploads.'
-              : ingestionAccepting === false
-                ? 'Uploads need an approved account and an online processing worker. You can still open ready documents.'
-                : 'Check upload availability to see if your account can upload now.'}
+            Upload a PDF or DOCX and ask questions about it.
           </p>
         </div>
         
         <div>
-          {ingestionAccepting !== true && (
-            <button type="button" className="mr-3 text-sm underline disabled:opacity-50" disabled={checkingIngestion}
-              onClick={() => void checkIngestion()}>
-              {checkingIngestion ? 'Checking uploads…' : 'Check upload availability'}
-            </button>
-          )}
           <input
             type="file"
             ref={fileInputRef}
             onChange={event => void handleUpload(event.target.files?.[0])}
-            disabled={isUploading || ingestionAccepting !== true}
+            disabled={isUploading}
             className="hidden"
-            accept=".pdf,.docx,.png,.jpg,.jpeg"
+            accept=".pdf,.docx"
           />
-          {ingestionAccepting === true && <button
+          <button
             onClick={() => fileInputRef.current?.click()}
             disabled={isUploading}
             className="inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 disabled:pointer-events-none disabled:opacity-50 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 h-10 px-6 py-2 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 shadow-sm"
@@ -363,11 +317,9 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                 Upload Document
               </>
             )}
-          </button>}
+          </button>
         </div>
       </div>
-
-      <InferenceAuthorization />
 
       {(libraryError || error) && (
         <div className="p-4 rounded-xl bg-red-50 text-red-900 border border-red-200 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900/50 text-sm flex items-start gap-3">
@@ -387,7 +339,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
             <FileText className="w-8 h-8 text-zinc-400" />
           </div>
           <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-2">No documents yet</h3>
-          {ingestionAccepting === true && (
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
@@ -396,7 +347,6 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
               <Upload className="w-4 h-4" />
               Upload your first document
             </button>
-          )}
         </div>
       ) : (
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 overflow-hidden shadow-sm">
@@ -458,7 +408,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                           >
                             Ask AI <ArrowRight className="w-3 h-3" />
                           </WorkspaceLink>
-                        ) : ingestionAccepting === true && (doc.status === 'failed' || doc.status === 'cancelled') ? (
+                        ) : (doc.status === 'failed' || doc.status === 'cancelled') ? (
                           <button
                             type="button"
                             disabled={actingOn !== null}

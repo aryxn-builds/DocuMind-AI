@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 
 type Authorization = {
@@ -18,8 +18,9 @@ export function InferenceAuthorization({ accessToken, onRevoked }: { accessToken
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const pending = useRef(false)
+  const [open, setOpen] = useState(false)
 
-  async function request(authorized?: boolean) {
+  const request = useCallback(async (authorized?: boolean, version?: string) => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
@@ -30,49 +31,56 @@ export function InferenceAuthorization({ accessToken, onRevoked }: { accessToken
       const response = await fetch(endpoint, {
         method: authorized === undefined ? 'GET' : 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: authorized === undefined ? undefined : JSON.stringify({ authorized, version: record?.version }),
+        body: authorized === undefined ? undefined : JSON.stringify({ authorized, version }),
         signal: AbortSignal.timeout(25_000),
         cache: 'no-store',
       })
       if (!response.ok) {
         setRecord(undefined)
         setStatus(response.status === 409 ? 'The notice changed. Reload it before granting authorization.'
-          : 'External inference settings could not be confirmed. Reload to check the saved status.')
+          : 'AI chat permission could not be checked. Try again.')
         return
       }
-      setRecord(await response.json())
+      const next: Authorization = await response.json()
+      setRecord(next)
+      if (next.eligible && !next.authorized) setOpen(true)
       if (authorized === false) onRevoked?.()
-      if (authorized !== undefined) setStatus(authorized ? 'Groq inference authorized.' : 'Groq inference revoked.')
+      if (authorized !== undefined) setStatus(authorized ? 'AI chat enabled.' : 'AI chat permission revoked.')
     } catch {
       setRecord(undefined)
-      setStatus('External inference settings could not be confirmed. Reload to check the saved status.')
+      setStatus('AI chat permission could not be checked. Try again.')
     } finally {
       pending.current = false
       setBusy(false)
     }
-  }
+  }, [accessToken, onRevoked])
+
+  useEffect(() => {
+    if (accessToken) void request()
+  }, [accessToken, request])
 
   return (
-    <details className="border-b px-3 py-2 text-sm" onToggle={event => {
-      if (event.currentTarget.open && !busy) void request()
-    }}>
-      <summary className="cursor-pointer">External inference settings</summary>
-      {record && (
+    <div className="border-b px-3 py-2 text-sm">
+      <button type="button" className="underline" aria-expanded={open} onClick={() => {
+        setOpen(value => !value)
+        if (!open && !record && !busy) void request()
+      }}>AI chat permission</button>
+      {open && record && (
         <div className="mt-2 space-y-2">
           <p>{record.notice}</p>
-          <p>{record.authorized ? 'Current authorization is active.' : 'Current authorization is required for chat.'}</p>
-          {!record.eligible && <p>This account is outside the document chat beta.</p>}
+          <p>{record.authorized ? 'AI chat is enabled.' : 'Allow AI chat once to ask questions.'}</p>
+          {!record.eligible && <p>AI chat is not available for this account yet.</p>}
           <div className="flex flex-wrap gap-2">
             {record.eligible && !record.authorized && <button type="button" disabled={busy} className="rounded border px-2 py-1"
-              onClick={() => void request(true)}>Allow Groq inference</button>}
+              onClick={() => void request(true, record.version)}>Enable AI chat</button>}
             {record.can_revoke && <button type="button" disabled={busy} className="rounded border px-2 py-1"
-              onClick={() => void request(false)}>Revoke Groq inference</button>}
+              onClick={() => void request(false, record.version)}>Disable AI chat</button>}
           </div>
         </div>
       )}
-      {busy && <p role="status">Checking inference authorization…</p>}
+      {busy && <p role="status">Checking AI chat permission…</p>}
       {status && <p role="status">{status}</p>}
-      {!busy && !record && status && <button type="button" className="underline" onClick={() => void request()}>Reload settings</button>}
-    </details>
+      {!busy && !record && status && <button type="button" className="underline" onClick={() => void request()}>Try again</button>}
+    </div>
   )
 }

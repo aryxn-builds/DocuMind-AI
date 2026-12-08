@@ -4,8 +4,6 @@ import { signout } from '@/app/login/actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { DocumentDashboard } from '@/components/DocumentDashboard'
-import { PublicDemo } from '@/components/PublicDemo'
-import { publicDemoAvailable } from '@/utils/supabase/email-auth'
 import { readLibraryPage } from '@/utils/supabase/document-library'
 import { SignOutButton } from '@/components/SignOutButton'
 
@@ -17,11 +15,7 @@ async function DocumentLibrary({ supabase, ownerId }: {
   return <DocumentDashboard key={ownerId} ownerId={ownerId} initialPage={initialPage} />
 }
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ demo?: string | string[] }>
-}) {
+export default async function DashboardPage() {
   const supabase = await createClient()
 
   const {
@@ -31,10 +25,9 @@ export default async function DashboardPage({
   if (!user) {
     redirect('/login')
   }
-  if (publicDemoAvailable && !user.email_confirmed_at) {
+  if (!user.email_confirmed_at) {
     redirect('/verify-email')
   }
-  const showDemo = publicDemoAvailable && (await searchParams).demo === '1'
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -62,22 +55,12 @@ export default async function DashboardPage({
             Dashboard
           </h1>
           <p className="text-base text-zinc-600 dark:text-zinc-400">
-            {showDemo ? 'Explore a sample document and its sources.' : 'Manage your documents.'}
+            Manage your documents.
           </p>
         </div>
-        {showDemo ? (
-          <>
-            <PublicDemo />
-            <Link href="/dashboard" prefetch={false} className="mt-4 inline-block text-sm underline">Back to my documents</Link>
-          </>
-        ) : (
-          <>
-            <Link href="/demo" prefetch={false} className="mb-4 inline-block text-sm underline">Try the preset demo</Link>
-            <Suspense fallback={<p role="status" className="py-12 text-sm text-zinc-500">Loading your documents…</p>}>
-              <DocumentLibrary supabase={supabase} ownerId={user.id} />
-            </Suspense>
-          </>
-        )}
+        <Suspense fallback={<p role="status" className="py-12 text-sm text-zinc-500">Loading your documents…</p>}>
+          <DocumentLibrary supabase={supabase} ownerId={user.id} />
+        </Suspense>
       </main>
     </div>
   )

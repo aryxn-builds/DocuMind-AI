@@ -55,16 +55,16 @@ export function DocumentWorkspaceClient({ userId, documentId }: { userId: string
   }, [router, userId])
 
   return (
-    <div className="flex h-dvh w-full flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
+    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4 sm:px-6 dark:border-zinc-800 dark:bg-zinc-950">
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-4 pr-32 lg:pr-0">
           <WorkspaceLink href="/dashboard" aria-label="Back to dashboard" feedback="Loading dashboard…"
             className="relative flex items-center justify-center w-8 h-8 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-900 transition-colors">
             <ArrowLeft className="w-5 h-5" />
           </WorkspaceLink>
           <div className="h-4 w-px bg-zinc-200 dark:bg-zinc-800 hidden sm:block" />
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center">
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="w-6 h-6 shrink-0 rounded bg-zinc-100 dark:bg-zinc-900 flex items-center justify-center">
               <FileText className="w-3.5 h-3.5 text-zinc-500" />
             </div>
             <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate max-w-[150px] sm:max-w-xs">
@@ -178,7 +178,7 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
           onClick={() => mobilePanel === 'preview' ? setMobilePanel(null) : openPanel('preview')}>Preview</button>
       </div>
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div id="workspace-history" className={`${mobilePanel === 'history' ? 'absolute top-14 bottom-0 left-0 z-30 block bg-white dark:bg-zinc-950' : 'hidden'} lg:static lg:block`}>
+        <div id="workspace-history" className={`${mobilePanel === 'history' ? 'absolute top-14 bottom-0 left-0 z-30 block bg-white dark:bg-zinc-950' : 'hidden'} lg:static lg:block shrink-0 min-h-0`}>
           {(desktop || openedPanels.history) && <ChatHistorySidebar
             accessToken={accessToken}
             activeConversationId={activeConversationId}
@@ -188,14 +188,14 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
           />}
         </div>
 
-        <div id="workspace-preview" className={`${mobilePanel === 'preview' ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
+        <div id="workspace-preview" className={`${mobilePanel === 'preview' ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} min-w-0 min-h-0 flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
           <button type="button" className="self-end px-4 py-2 text-sm lg:hidden" onClick={() => setMobilePanel(null)}>Back to chat</button>
-          <div className="relative flex-1">
+          <div className="relative min-h-0 flex-1 overflow-hidden">
             {(desktop || openedPanels.preview) && <DocumentViewer documentId={documentId} accessToken={accessToken} navigation={navigation} />}
           </div>
         </div>
 
-        <div className="w-full min-w-0 lg:w-[450px] xl:w-[500px] flex flex-col bg-white dark:bg-zinc-950 h-full relative z-10 shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.1)] dark:shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.5)]">
+        <div className="w-full min-w-0 min-h-0 lg:w-[450px] xl:w-[500px] lg:shrink-0 flex flex-col overflow-hidden bg-white dark:bg-zinc-950 h-full relative z-10 shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.1)] dark:shadow-[-4px_0_24px_-12px_rgba(0,0,0,0.5)]">
           {isNavigating && <p role="status" className="p-3 text-sm">Opening workspace…</p>}
           {metadataError && (
             <p role="alert" className="p-3 text-sm">Document status could not be loaded.{' '}

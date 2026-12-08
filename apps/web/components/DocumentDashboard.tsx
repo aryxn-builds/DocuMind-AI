@@ -1,11 +1,11 @@
 'use client'
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
 import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-library'
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
 import { InferenceAuthorization } from './InferenceAuthorization'
+import { WorkspaceLink } from './WorkspaceLink'
 
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
 const documentDateFormat = new Intl.DateTimeFormat('en-US', {
@@ -52,17 +52,19 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const [libraryError, setLibraryError] = useState(initialPage === null ? 'Could not load your documents.' : null)
   const [ingestionAccepting, setIngestionAccepting] = useState<boolean | null>(null)
   const [checkingIngestion, setCheckingIngestion] = useState(false)
+  const ingestionCheck = useRef(false)
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const uploadInProgress = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [actingOn, setActingOn] = useState<string | null>(null)
+  const [actingOn, setActingOn] = useState<{ id: string; action: 'retry' | 'cancel' | 'delete' } | null>(null)
   const documentAction = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
   const currentOwner = useRef(true)
   const documents = library?.documents ?? []
+  const firstReadyId = documents.find(document => document.status === 'ready')?.id
   const supabase = useMemo(() => createClient(), [])
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
@@ -111,6 +113,8 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   }, [ownerId, page, supabase])
 
   const checkIngestion = async () => {
+    if (ingestionCheck.current) return
+    ingestionCheck.current = true
     setCheckingIngestion(true)
     setError(null)
     try {
@@ -129,6 +133,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
         setError('Could not check upload availability. If the service is starting, try again shortly.')
       }
     } finally {
+      ingestionCheck.current = false
       setCheckingIngestion(false)
     }
   }
@@ -156,7 +161,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const handleProcessingAction = async (id: string, action: 'retry' | 'cancel') => {
     if (documentAction.current) return
     documentAction.current = true
-    setActingOn(id)
+    setActingOn({ id, action })
     setError(null)
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -267,7 +272,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const handleDelete = async (id: string) => {
     if (documentAction.current || !confirm('Are you sure you want to delete this document?')) return
     documentAction.current = true
-    setActingOn(id)
+    setActingOn({ id, action: 'delete' })
     setError(null)
     
     try {
@@ -365,7 +370,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       {(libraryError || error) && (
         <div className="p-4 rounded-xl bg-red-50 text-red-900 border border-red-200 dark:bg-red-950/50 dark:text-red-200 dark:border-red-900/50 text-sm flex items-start gap-3">
           <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div role="alert"><span>{libraryError ?? error}</span><button className="ml-3 underline" type="button" onClick={() => void fetchDocuments()}>Refresh</button></div>
+          <div role="alert"><span>{libraryError ?? error}</span><button className="ml-3 underline disabled:opacity-50" type="button" disabled={isLoading} onClick={() => void fetchDocuments()}>{isLoading ? 'Refreshing…' : 'Refresh'}</button></div>
         </div>
       )}
 
@@ -442,12 +447,15 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         {doc.status === 'ready' ? (
-                          <Link 
+                          <WorkspaceLink
                             href={`/dashboard/documents/${doc.id}`}
-                            className="inline-flex items-center gap-1.5 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 font-medium text-xs rounded-full px-4 py-2 transition-colors shadow-sm"
+                            aria-label="Ask AI"
+                            prefetchMode={doc.id === firstReadyId ? 'eager' : 'intent'}
+                            feedback="Opening workspace…"
+                            className="relative inline-flex items-center gap-1.5 bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 font-medium text-xs rounded-full px-4 py-2 transition-colors shadow-sm active:opacity-70"
                           >
                             Ask AI <ArrowRight className="w-3 h-3" />
-                          </Link>
+                          </WorkspaceLink>
                         ) : ingestionAccepting === true && (doc.status === 'failed' || doc.status === 'cancelled') ? (
                           <button
                             type="button"
@@ -455,7 +463,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                             onClick={() => handleProcessingAction(doc.id, 'retry')}
                             className="rounded-full border px-3 py-2 text-xs font-medium disabled:opacity-50"
                           >
-                            Retry
+                            {actingOn?.id === doc.id && actingOn.action === 'retry' ? 'Retrying…' : 'Retry'}
                           </button>
                         ) : activeStatuses.has(doc.status) ? (
                           <button
@@ -464,7 +472,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                             onClick={() => handleProcessingAction(doc.id, 'cancel')}
                             className="rounded-full px-3 py-2 text-xs font-medium text-zinc-500 disabled:opacity-50"
                           >
-                            Cancel processing
+                            {actingOn?.id === doc.id && actingOn.action === 'cancel' ? 'Cancelling…' : 'Cancel processing'}
                           </button>
                         ) : null}
 
@@ -475,7 +483,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
                           className="p-2 text-zinc-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/30 rounded-full transition-colors ml-2"
                           title="Delete document"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {actingOn?.id === doc.id && actingOn.action === 'delete' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                         </button>
                       </div>
                     </td>

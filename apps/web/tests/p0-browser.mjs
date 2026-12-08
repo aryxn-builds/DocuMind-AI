@@ -7,23 +7,26 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { profileWorkspace, fixtureDelay } from './workspace-performance.mjs';
 
 const { chromium } = await import(pathToFileURL(path.join(process.env.DOCUMIND_PLAYWRIGHT, 'index.mjs')));
 
 const web = 'http://127.0.0.1:48322';
 const fixtureOrigin = 'http://127.0.0.1:48321';
-const app = path.resolve(import.meta.dirname, '..');
+const app = process.env.DOCUMIND_TEST_APP ?? path.resolve(import.meta.dirname, '..');
 const pdf = readFileSync(path.join(app, 'public/demo/harbor-garden.pdf'));
 const accounts = new Map();
 const tokens = new Map();
 const docs = new Map();
 const conversations = new Map();
 const evidence = [];
+const fixtureRequests = [];
 let listRequests = 0;
 let lastDepth;
 let recovered = false;
 let challengeFailures = 0;
 const mail = new Map();
+const inferenceGrants = new Map();
 
 function session(email) {
   const user = {
@@ -42,10 +45,18 @@ function session(email) {
 
 async function handler(req, res) {
   const url = new URL(req.url, fixtureOrigin);
+  if (process.env.DOCUMIND_PROFILE && req.method !== 'OPTIONS') {
+    const start = performance.now();
+    if (url.pathname === '/auth/v1/user') {
+      res.once('finish', () => fixtureRequests.push({ kind: 'auth', ms: performance.now() - start }));
+    }
+    await fixtureDelay(url.pathname);
+  }
   const parts = url.pathname.split('/').filter(Boolean);
   res.setHeader('Access-Control-Allow-Origin', web);
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, apikey, x-client-info, accept-profile, range, prefer');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
   const reply = (status, data, type = 'application/json') => {
     res.writeHead(status, { 'Content-Type': type });
     res.end(type === 'application/json' ? JSON.stringify(data) : data);
@@ -91,6 +102,17 @@ async function handler(req, res) {
   if (parts[0] === 'fixture-upload') return reply(body.length && docs.has(parts[1]) ? 200 : 404, {});
   if (parts[0] === 'fixture-pdf') return reply(200, pdf, 'application/pdf');
   if (!user) return reply(401, { detail: 'Authentication required' });
+
+  if (url.pathname === '/api/v1/me/inference-authorization') {
+    if (req.method === 'POST') {
+      const input = json();
+      if (input.version !== 'synthetic-policy') return reply(409, {});
+      inferenceGrants.set(user.id, input.authorized);
+    }
+    const authorized = inferenceGrants.get(user.id) ?? true;
+    return reply(200, { version: 'synthetic-policy', notice: 'Synthetic inference disclosure.',
+      eligible: true, authorized, can_revoke: authorized });
+  }
 
   if (url.pathname === '/rest/v1/documents') {
     assert.equal(url.searchParams.get('user_id'), 'eq.' + user.id);
@@ -141,6 +163,11 @@ async function handler(req, res) {
     if (conversation?.user_id !== user.id) return reply(404, {});
     if (parts[4] === 'messages') {
       const { query, answer_depth } = json();
+      if (inferenceGrants.get(user.id) === false) return reply(403, {});
+      if (query === 'Synthetic quota denial') {
+        res.setHeader('Retry-After', '15');
+        return reply(429, {});
+      }
       lastDepth = answer_depth;
       if (query === 'Synthetic cancellation') {
         await new Promise(resolve => setTimeout(resolve, 2000));
@@ -219,6 +246,10 @@ async function run() {
       console.log(JSON.stringify({ fixtureDashboardWidth: width, visibleAfterNavigationMs: visibleMs }));
       return page;
     };
+    if (process.env.DOCUMIND_PROFILE) {
+      await profileWorkspace({ login, accounts, docs, conversations, web, fixtureOrigin, fixtureRequests });
+      return;
+    }
     const signup = await openPage(390);
     await signup.goto(web + '/signup');
     await signup.locator('input[name=fullName]').fill('Synthetic Canary');
@@ -250,6 +281,7 @@ async function run() {
     const firstEmail = `browser-owner-${width}@example.test`;
     const owner = await login(firstEmail, width);
     await owner.getByRole('button', { name: 'Check upload availability' }).click();
+    await owner.locator('input[type=file]:enabled').waitFor({ state: 'attached' });
     evidence.push(`login and transient CAPTCHA recovery at ${width}px`);
     await owner.locator('input[type=file]').setInputFiles({
       name: 'Synthetic browser.pdf', mimeType: 'application/pdf', buffer: pdf,
@@ -303,11 +335,37 @@ async function run() {
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic second question');
     await owner.getByTitle('Send question').click();
     await owner.getByText('Second fixture answer.', { exact: true }).waitFor();
+    const secondChat = new URL(owner.url()).searchParams.get('conversation');
+    const sameDocumentRequests = [];
+    const onRequest = request => {
+      if (request.headers().rsc === '1' && request.url().startsWith(web)) sameDocumentRequests.push(request);
+    };
+    owner.on('request', onRequest);
     if (width < 1024) await owner.getByRole('button', {name:'Chats', exact:true}).click();
     await owner.getByRole('button', { name: /Synthetic question/ }).click();
     await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
     assert.equal(await owner.getByText('Second fixture answer.', { exact: true }).count(), 0);
+    await owner.goBack();
+    await owner.waitForURL(url => url.searchParams.get('conversation') === secondChat);
+    await owner.getByText('Second fixture answer.', { exact: true }).waitFor();
+    await owner.goForward();
+    await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
+    owner.off('request', onRequest);
+    assert.equal(sameDocumentRequests.length, 0, 'Switching and traversing conversation history stays client-side');
     evidence.push('conversation-switch-keeps-histories-separate');
+    await owner.getByText('External inference settings', { exact: true }).click();
+    await owner.getByRole('button', { name: 'Revoke Groq inference' }).click();
+    await owner.getByText('Groq inference revoked.', { exact: true }).waitFor();
+    await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
+    await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic revoked request');
+    await owner.getByTitle('Send question').click();
+    await owner.getByText('Chat is unavailable for this account. Check External inference settings.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'Allow Groq inference' }).click();
+    await owner.getByText('Groq inference authorized.', { exact: true }).waitFor();
+    await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic quota denial');
+    await owner.getByTitle('Send question').click();
+    await owner.getByText('Chat is rate limited. Try again in about 15 seconds.', { exact: true }).waitFor();
+    evidence.push('inference-revocation-refresh-and-quota-feedback');
     const otherEmail = `browser-other-${width}@example.test`;
     const other = await login(otherEmail, width);
     await other.goto(web + '/dashboard/documents/' + doc.id + '?conversation=' + ownedChat);

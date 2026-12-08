@@ -30,6 +30,7 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
             'Authorization': `Bearer ${accessToken}`
           },
           signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(20_000)]),
+          cache: 'no-store',
         })
         if (!res.ok) throw new Error('Document unavailable')
         const data: { url: string } = await res.json()
@@ -49,7 +50,7 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
 
   if (!currentPreview) {
     return (
-      <div className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
+      <div role="status" className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
           <p className="text-sm font-medium text-zinc-500">Loading document...</p>

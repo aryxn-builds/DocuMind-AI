@@ -36,6 +36,7 @@ export function ChatHistorySidebar({
     fetch(`${API_URL}/api/v1/conversations`, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      cache: 'no-store',
     }).then(async res => {
       if (!res.ok) throw new Error('Chat history unavailable')
       const data: Conversation[] = await res.json()
@@ -145,8 +146,9 @@ export function ChatHistorySidebar({
           </p>
         )}
         {isLoading ? (
-          <div className="flex justify-center p-4">
-            <span className="w-5 h-5 rounded-full border-2 border-zinc-300 border-t-indigo-500 animate-spin"></span>
+          <div role="status" className="flex justify-center p-4">
+            <span className="sr-only">Loading chats…</span>
+            <span className="w-5 h-5 rounded-full border-2 border-zinc-300 border-t-indigo-500 animate-spin" />
           </div>
         ) : conversations.length === 0 && !loadError ? (
           <div className="text-center p-4">
@@ -161,10 +163,11 @@ export function ChatHistorySidebar({
               {group.items.map(c => (
                 <button
                   key={c.id}
+                  aria-current={activeConversationId === c.id || undefined}
                   // Pass the FULL conversation object so the parent can read document_id
                   // and navigate to the correct document workspace if needed.
                   onClick={() => onSelectConversation(c)}
-                  className={`w-full text-left p-2 rounded-lg transition-colors flex items-start gap-3 ${
+                  className={`w-full text-left p-2 rounded-lg transition-colors flex items-start gap-3 active:opacity-70 ${
                     activeConversationId === c.id
                       ? 'bg-zinc-200/60 dark:bg-zinc-800/60'
                       : 'hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40'

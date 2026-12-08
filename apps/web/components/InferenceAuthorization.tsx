@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 
 type Authorization = {
@@ -13,20 +13,23 @@ type Authorization = {
 
 const endpoint = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/me/inference-authorization`
 
-export function InferenceAuthorization() {
+export function InferenceAuthorization({ accessToken, onRevoked }: { accessToken?: string; onRevoked?: () => void }) {
   const [record, setRecord] = useState<Authorization>()
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const pending = useRef(false)
 
   async function request(authorized?: boolean) {
+    if (pending.current) return
+    pending.current = true
     setBusy(true)
     setStatus('')
     try {
-      const { data: { session } } = await createClient().auth.getSession()
-      if (!session) throw new Error('Session unavailable')
+      const token = accessToken ?? (await createClient().auth.getSession()).data.session?.access_token
+      if (!token) throw new Error('Session unavailable')
       const response = await fetch(endpoint, {
         method: authorized === undefined ? 'GET' : 'POST',
-        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: authorized === undefined ? undefined : JSON.stringify({ authorized, version: record?.version }),
         signal: AbortSignal.timeout(25_000),
         cache: 'no-store',
@@ -38,11 +41,13 @@ export function InferenceAuthorization() {
         return
       }
       setRecord(await response.json())
+      if (authorized === false) onRevoked?.()
       if (authorized !== undefined) setStatus(authorized ? 'Groq inference authorized.' : 'Groq inference revoked.')
     } catch {
       setRecord(undefined)
       setStatus('External inference settings could not be confirmed. Reload to check the saved status.')
     } finally {
+      pending.current = false
       setBusy(false)
     }
   }

@@ -4,15 +4,10 @@ import { DocumentWorkspaceClient } from '@/components/DocumentWorkspaceClient'
 
 export default async function DocumentWorkspacePage({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ conversation?: string }>
 }) {
-  const { id } = await params
-  const { conversation: conversationId } = await searchParams
-
-  const supabase = await createClient()
+  const [{ id }, supabase] = await Promise.all([params, createClient()])
 
   // Use getUser() for secure Server-Side authentication verification
   const { data: { user }, error } = await supabase.auth.getUser()
@@ -26,7 +21,6 @@ export default async function DocumentWorkspacePage({
       key={`${user.id}:${id}`}
       documentId={id}
       userId={user.id}
-      initialConversationId={conversationId ?? null}
     />
   )
 }

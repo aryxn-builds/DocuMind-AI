@@ -1,5 +1,43 @@
 # Public release qualification
 
+## Frontend responsiveness qualification
+
+The local benchmark compares the exact `9e36871` frontend with the optimized frontend using production-mode Next.js profiling builds in Edge at 1366 and 390 px. Both use the same loopback Auth, library, document, conversation, signing and PDF fixtures. The browser records frame timestamps for feedback and content visibility, Event Timing for interaction latency, the navigation and paint entries, and React commit data. It records route, Auth and API request counts separately. The synthetic network delays are fixed across builds. A public production readiness check took 1,249 ms on the first observed call and a 970 ms median on the next four calls. Provider suspension was unconfirmed.
+
+The baseline requested a new server component payload when the active conversation changed in the same document. This repeated session checks, and switching back to an already read thread loaded it again. Mobile mounted both hidden side panels and signed the hidden PDF. Navigation generally left the previous page visible without progress while the server rendered the destination. The protected Preview still has a Google Safe Browsing warning, so the optimization remains a local release candidate.
+
+The dashboard library has its own loading boundary. The workspace uses pending links and independent status indicators for the document, conversation and preview. The browser updates same-document conversation URLs with native history and restores them on Back, Forward or reload. The newest ready workspace can prefetch its authenticated route shell, with other workspaces prefetched on pointer or keyboard intent. The FastAPI document check still controls chat readiness. Its request, the sidebar read and preview signing can run independently when their panels are opened. Authenticated pages continue to verify the user on the server, and API reads and mutations continue to enforce ownership and eligibility.
+
+The workspace can reuse up to eight recently read conversations for 15 seconds in component memory. Workspace, token and revocation changes discard that memory, and sending a message invalidates the affected entry. The server still authorizes every write. Signed URLs remain local to the viewer and no shared cache was introduced. Request failures keep retry controls available. Rollback uses the prior frontend artifact and requires no data, backend, migration or configuration changes.
+
+### Measured results
+
+Each build used eight interaction samples per viewport. Times are in milliseconds. Percentages compare the observed medians. The first conversation load and a revisit to the same conversation are distinct interactions.
+
+| Metric | Desktop p50 before → after | Mobile p50 before → after |
+| --- | ---: | ---: |
+| Ask AI feedback | 263.8 → 7.9 (−97%) | 267.7 → 7.9 (−97%) |
+| Workspace controls visible | 263.8 → 196.0 (−26%) | 267.7 → 263.5 (−2%) |
+| Workspace chat ready | 426.1 → 358.3 (−16%) | 441.8 → 425.3 (−4%) |
+| Back to Dashboard feedback | 228.5 → 7.6 (−97%) | 228.4 → 9.5 (−96%) |
+| Back to Dashboard content | 529.6 → 442.1 (−17%) | 530.0 → 431.0 (−19%) |
+| First conversation load | 208.8 → 225.1 (+8%) | 207.5 → 224.3 (+8%) |
+| Recently viewed conversation | 209.9 → 26.3 (−87%) | 209.8 → 26.2 (−88%) |
+| Dashboard library visible | 617.7 → 508.6 (−18%) | 606.7 → 516.3 (−15%) |
+| Dashboard TTFB | 234.9 → 124.5 (−47%) | 220.0 → 122.9 (−44%) |
+| Dashboard LCP | 300 → 500 (+67%) | 296 → 500 (+69%) |
+| Lab INP | 32 → 40 (+25%) | 32 → 32 (0%) |
+| JavaScript execution per interaction loop | 136.6 → 109.2 (−20%) | 167.8 → 130.1 (−22%) |
+| React commits per interaction loop | 33 → 27 (−18%) | 38 → 31 (−18%) |
+
+The final p95 for workspace chat ready was 376 ms desktop and 458 ms mobile. Dashboard library p95 was 1.03 s and 1.01 s. Lab INP p95 was 48 ms and 64 ms. CLS was zero and the browser recorded zero long tasks in the sampled loops. The dashboard loading boundary sends an earlier first byte, while the final largest paint arrives later. A workspace route loading fallback added roughly 200 ms in an intermediate trial, so the dashboard boundary is scoped to the library and the workspace uses link feedback and status at each panel.
+
+Across both viewports, route requests dropped from 99 to 40, fixture Auth reads from 216 to 112, and conversation reads from 48 to 32. The browser regression observed zero server route requests during same-document switching and history traversal. Unopened mobile previews went from eight signing requests to zero. Desktop metadata, sidebar, signing and PDF transfer medians changed from 142/194/246/260 ms to 149/186/243/261 ms. Mobile metadata and sidebar medians changed from 146/187 ms to 142/190 ms. Auth calls remained near 100 ms each. During the sampled response, the chat panel committed three times and Markdown rendered once. The dashboard, history sidebar and PDF viewer recorded zero commits in that interval.
+
+The production-mode browser fixture exercises both viewports, login and CAPTCHA retry, signup and recovery, upload and processing, preview and citations, chat persistence and cancellation, URL history, authorization revocation, quota feedback and foreign document access. The citation suite passed three tests and the API authorization, quota, persistence and RAG suites passed 27. The performance measurements use fixture network and browser conditions. Hosted authenticated field performance and a confirmed Render cold start remain unmeasured. No infrastructure was added.
+
+Interview question. Which part of a route transition benefits from prefetching, and why can exposing a Suspense fallback improve feedback while delaying the final content?
+
 ## Controlled beta authorization candidate
 
 The beta reuses the API and worker's exact account allowlist. An empty list or more than five accounts closes BGE admission. Uploads require a heartbeat for the same allowlist. Existing HTTP and ingestion limits still apply. Each account's Groq requests, including retry and citation repair, use the atomic per-account and shared quota transaction.

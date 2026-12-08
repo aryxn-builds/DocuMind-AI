@@ -377,7 +377,7 @@ export function ChatPanel({
         if (!response.ok) {
           rejection = {
             401: 'Your session expired. Sign in again to continue.',
-            403: 'Chat is unavailable for this account. Check External inference settings.',
+            403: 'Chat is unavailable. Check AI chat permission.',
             404: 'This conversation or document is unavailable. Open the document from your library.',
             429: 'Chat is busy or your request limit was reached. Try again shortly.',
             503: 'Document chat is temporarily unavailable. Try again shortly.',

@@ -1,5 +1,15 @@
 # Public release qualification
 
+## Turnstile signup hotfix
+
+On December 8, production at `223f70b` generated a successful Turnstile challenge in regular Chrome and with its Pixel 9 device profile. The production hostname is on the Managed widget's allowlist. The site key rendered by production matches that widget, and Vercel lists a Production assignment for `NEXT_PUBLIC_TURNSTILE_SITE_KEY`. Supabase shows Turnstile configured with a masked secret. The production failure code and validation response require a failing live attempt. The historical `110200` record applies to a protected preview hostname.
+
+The prior form cleared its token with a zero-delay timer and refreshed the widget while the submission could still be in flight. Signup navigated away when Supabase reported `captcha_failed`, losing the entered fields. The shared form now takes a fresh token into the request, blocks further submissions until completion, and refreshes the widget afterward. On signup rejection, it keeps the fields in the browser and shows inline feedback. Switching the widget to execution at submit time was an alternative. Early execution keeps Managed interaction available while people enter their details and requires the submit path to recheck token age. Supabase validates each submitted token.
+
+The production-mode build and scoped ESLint passed. The loopback browser fixture verified that an expired token and a duplicate submit send zero additional requests. A forced Supabase rejection followed by a retry sent two distinct tokens and preserved all three signup fields. Verification resend, email confirmation, recovery, password reset, and login at 1366 and 390 px passed against fixtures. Chrome's device profile is emulation. Hosted mail delivery, token validation, and a physical mobile browser are separate checks. Added infrastructure cost was ₹0.
+
+Rollback is a Vercel promotion of the prior deployment or a revert of the hotfix commit. The change requires no provider configuration or data migration. How do you make a single-use token safe across a slow request, repeated user input, and a lost response?
+
 ## Frontend responsiveness qualification
 
 The local benchmark compares the exact `9e36871` frontend with the optimized frontend using production-mode Next.js profiling builds in Edge at 1366 and 390 px. Both use the same loopback Auth, library, document, conversation, signing and PDF fixtures. The browser records frame timestamps for feedback and content visibility, Event Timing for interaction latency, the navigation and paint entries, and React commit data. It records route, Auth and API request counts separately. The synthetic network delays are fixed across builds. A public production readiness check took 1,249 ms on the first observed call and a 970 ms median on the next four calls. Provider suspension was unconfirmed.

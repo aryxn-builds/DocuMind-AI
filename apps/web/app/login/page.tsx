@@ -36,7 +36,8 @@ export default async function LoginPage({
           </div>
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
-            <form action={login} className="flex flex-col gap-5">
+            <AuthChallenge action={login} siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+              loadingText="Signing in..." submitText="Sign In" className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="email"
@@ -90,10 +91,7 @@ export default async function LoginPage({
                 </div>
               )}
 
-              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Signing in...">
-                Sign In
-              </AuthChallenge>
-            </form>
+            </AuthChallenge>
 
             {signupAvailable && (
               <div className="mt-4 flex justify-center gap-4 text-sm">

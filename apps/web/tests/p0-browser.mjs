@@ -27,6 +27,16 @@ let recovered = false;
 let challengeFailures = 0;
 const mail = new Map();
 const inferenceGrants = new Map();
+const usedChallenges = new Set();
+const signupAttempts = [];
+let rejectFirstSignup;
+
+function acceptChallenge(input) {
+  const challenge = input.gotrue_meta_security?.captcha_token;
+  if (!challenge?.startsWith('fixture-') || usedChallenges.has(challenge)) return false;
+  usedChallenges.add(challenge);
+  return true;
+}
 
 function session(email) {
   const user = {
@@ -57,6 +67,7 @@ async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, apikey, x-client-info, accept-profile, range, prefer');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Expose-Headers', 'Retry-After');
+  if (url.pathname.startsWith('/auth/v1/')) res.setHeader('X-Supabase-Api-Version', '2024-01-01');
   const reply = (status, data, type = 'application/json') => {
     res.writeHead(status, { 'Content-Type': type });
     res.end(type === 'application/json' ? JSON.stringify(data) : data);
@@ -69,20 +80,26 @@ async function handler(req, res) {
   const body = Buffer.concat(chunks);
   const json = () => JSON.parse(body.toString());
   if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') {
-    if (!accounts.has(json().email) || json().gotrue_meta_security?.captcha_token !== 'fixture-token') return reply(400, { message: 'Invalid fixture login' });
-    return reply(200, accounts.get(json().email));
+    const input = json();
+    if (!accounts.has(input.email) || !acceptChallenge(input)) return reply(400, { code: 'captcha_failed' });
+    return reply(200, accounts.get(input.email));
   }
   if (url.pathname === '/auth/v1/logout') {
     tokens.delete(token);
     return reply(204, null);
   }
-  if (url.pathname === '/auth/v1/signup' || url.pathname === '/auth/v1/recover') {
+  if (['/auth/v1/signup', '/auth/v1/recover', '/auth/v1/resend'].includes(url.pathname)) {
     const input = json();
-    if (input.gotrue_meta_security?.captcha_token !== 'fixture-token') return reply(400, {code:'captcha_failed'});
     const isSignup = url.pathname.endsWith('/signup');
+    if (isSignup) signupAttempts.push(input.gotrue_meta_security?.captcha_token);
+    if (!acceptChallenge(input)) return reply(400, { code: 'captcha_failed' });
+    if (isSignup && signupAttempts.length === 1) {
+      await new Promise(resolve => { rejectFirstSignup = resolve; });
+      return reply(400, { code: 'captcha_failed' });
+    }
     if (isSignup) accounts.set(input.email, session(input.email));
     if (!accounts.has(input.email)) return reply(400, { code: 'fixture_unknown_address' });
-    mail.set(isSignup ? 'email' : 'recovery', { token: randomUUID(), email: input.email });
+    mail.set(url.pathname.endsWith('/recover') ? 'recovery' : 'email', { token: randomUUID(), email: input.email });
     return reply(200, isSignup ? { ...accounts.get(input.email).user, email_confirmed_at: undefined } : {});
   }
   if (url.pathname === '/auth/v1/verify') {
@@ -221,7 +238,7 @@ async function run() {
           contentType: 'text/javascript',
           body: `let renders = 0; window.turnstile = { render(_, options) {
             const attempt = ++renders;
-            setTimeout(() => ${firstChallengeFails ? "attempt === 1 ? options['error-callback']('200500') : " : ""}options.callback('fixture-token'), 30);
+            setTimeout(() => ${firstChallengeFails ? "attempt === 1 ? options['error-callback'](200500) : " : ""}options.callback('fixture-' + crypto.randomUUID()), 30);
             return String(attempt);
           }, remove() {} };`,
         });
@@ -263,9 +280,35 @@ async function run() {
     await signup.locator('input[name=fullName]').fill('Synthetic Canary');
     await signup.locator('input[name=email]').fill('browser+exact@example.test');
     await signup.locator('input[name=password]').fill('synthetic-password');
-    await signup.locator('button[type=submit]').click();
+    const submitSignup = signup.getByRole('button', { name: 'Sign Up', exact: true });
+    await signup.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
+    await signup.clock.setFixedTime(Date.now() + 301_000);
+    await submitSignup.click();
+    assert.equal(signupAttempts.length, 0, 'An expired challenge must not be sent to Supabase');
+    await submitSignup.click();
+    await signup.getByRole('button', { name: 'Signing up...' }).waitFor();
+    for (let wait = 0; !rejectFirstSignup && wait < 100; wait++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert(rejectFirstSignup, 'Signup must reach Supabase with a valid fixture token');
+    await signup.locator('form').evaluate(form => form.requestSubmit());
+    assert.equal(signupAttempts.length, 1, 'Duplicate submit while pending must stay local');
+    rejectFirstSignup();
+    await signup.getByRole('alert').filter({ hasText: 'Verification was rejected' }).waitFor();
+    assert.equal(await signup.locator('input[name=fullName]').inputValue(), 'Synthetic Canary');
+    assert.equal(await signup.locator('input[name=email]').inputValue(), 'browser+exact@example.test');
+    assert.equal(await signup.locator('input[name=password]').inputValue(), 'synthetic-password');
+    await submitSignup.click();
     await signup.waitForURL('**/signup?message=requested');
+    assert.equal(signupAttempts.length, 2);
+    assert.notEqual(signupAttempts[0], signupAttempts[1], 'Signup retry must use a fresh token');
     assert.equal(mail.get('email').email, 'browser+exact@example.test');
+    const firstEmailToken = mail.get('email').token;
+    await signup.goto(web + '/verify-email');
+    await signup.locator('input[name=email]').fill('browser+exact@example.test');
+    await signup.getByRole('button', { name: 'Resend link' }).click();
+    await signup.waitForURL('**/verify-email?message=requested');
+    assert.notEqual(mail.get('email').token, firstEmailToken);
     await signup.goto(web + '/auth/confirm?type=email&token_hash=' + mail.get('email').token);
     await signup.getByRole('button', { name: 'Verify your email' }).click();
     await signup.waitForURL('**/dashboard');
@@ -284,7 +327,18 @@ async function run() {
     await signup.waitForURL('**/login?message=password-updated');
     assert(recovered);
     await signup.close();
-    evidence.push('signup exact address, verification, recovery and password reset with fixture email');
+    evidence.push('signup blocks expiry and duplicate submission, preserves fields and retries with a fresh token');
+    evidence.push('signup exact address, verification resend, confirmation, recovery and password reset with fixture email');
+    if (process.env.DOCUMIND_AUTH_ONLY) {
+      for (const width of [1366, 390]) {
+        const page = await login(`browser-owner-${width}@example.test`, width);
+        await page.close();
+        evidence.push(`login and transient CAPTCHA recovery at ${width}px`);
+      }
+      assert.equal(challengeFailures, 2);
+      assert.deepEqual(browserErrors, []);
+      return;
+    }
     for (const width of [1366, 390]) {
     const firstEmail = `browser-owner-${width}@example.test`;
     const owner = await login(firstEmail, width);

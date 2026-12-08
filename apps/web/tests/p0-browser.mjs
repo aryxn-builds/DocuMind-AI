@@ -127,7 +127,7 @@ async function handler(req, res) {
       inferenceGrants.set(user.id, input.authorized);
     }
     const authorized = inferenceGrants.get(user.id) ?? true;
-    return reply(200, { version: 'synthetic-policy', notice: 'Synthetic inference disclosure.',
+    return reply(200, { version: 'synthetic-policy', notice: 'Synthetic inference disclosure. ' + 'Only authorize documents that you may share for AI answers. '.repeat(8),
       eligible: true, authorized, can_revoke: authorized });
   }
 
@@ -367,8 +367,20 @@ async function run() {
     evidence.push('upload-register-refresh-failure-retry-ready-terminal-polling');
     inferenceGrants.set(doc.user_id, false);
     await owner.getByRole('link', { name: 'Ask AI' }).click();
-    await owner.getByRole('button', { name: 'Enable AI chat' }).click();
+    const consent = owner.getByRole('region', { name: 'AI chat permission' });
+    const enable = owner.getByRole('button', { name: 'Enable AI chat' });
+    const composer = owner.locator('textarea');
+    await enable.waitFor();
+    await composer.waitFor({ state: 'visible' });
+    const before = await composer.boundingBox();
+    assert(before && before.y >= 0 && before.y + before.height <= 844, 'Composer stays in viewport while consent is open');
+    await enable.click();
     await owner.getByText('AI chat enabled.', { exact: true }).waitFor();
+    await consent.waitFor({ state: 'hidden' });
+    assert.equal(await enable.count(), 0, 'Enable action is removed after authorization');
+    const after = await composer.boundingBox();
+    assert(after && Math.abs(after.y - before.y) <= 1 && Math.abs(after.x - before.x) <= 1, 'Consent must not move the composer');
+    assert(after.y + after.height <= 844, 'Composer stays in viewport after consent');
     assert.equal(inferenceGrants.get(doc.user_id), true);
     if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
     await owner.locator('object[type="application/pdf"]').waitFor();
@@ -421,15 +433,18 @@ async function run() {
     owner.off('request', onRequest);
     assert.equal(sameDocumentRequests.length, 0, 'Switching and traversing conversation history stays client-side');
     evidence.push('conversation-switch-keeps-histories-separate');
-    await owner.getByRole('button', { name: 'AI chat permission' }).click();
+    await owner.getByRole('button', { name: 'Privacy settings' }).click();
     await owner.getByRole('button', { name: 'Disable AI chat' }).click();
     await owner.getByText('AI chat permission revoked.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'Close', exact: true }).click();
     await owner.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).waitFor();
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic revoked request');
     await owner.getByTitle('Send question').click();
-    await owner.getByText('Chat is unavailable. Check AI chat permission.', { exact: true }).waitFor();
+    await owner.getByText('Chat is unavailable. Check Privacy settings.', { exact: true }).waitFor();
+    await owner.getByRole('button', { name: 'Privacy settings' }).click();
     await owner.getByRole('button', { name: 'Enable AI chat' }).click();
     await owner.getByText('AI chat enabled.', { exact: true }).waitFor();
+    await consent.waitFor({ state: 'hidden' });
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic quota denial');
     await owner.getByTitle('Send question').click();
     await owner.getByText('Chat is rate limited. Try again in about 15 seconds.', { exact: true }).waitFor();

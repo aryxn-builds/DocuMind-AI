@@ -377,7 +377,7 @@ export function ChatPanel({
         if (!response.ok) {
           rejection = {
             401: 'Your session expired. Sign in again to continue.',
-            403: 'Chat is unavailable. Check AI chat permission.',
+            403: 'Chat is unavailable. Check Privacy settings.',
             404: 'This conversation or document is unavailable. Open the document from your library.',
             429: 'Chat is busy or your request limit was reached. Try again shortly.',
             503: 'Document chat is temporarily unavailable. Try again shortly.',
@@ -516,7 +516,7 @@ export function ChatPanel({
   // Render (Aligned with design-system/pages/chat.md and MASTER.md)
   // ---------------------------------------------------------------------------
   return (
-    <div className="flex flex-col h-full bg-[#0A0A0A] font-sans border-l border-[#262626]">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0A0A0A] font-sans border-l border-[#262626]">
       {/* Header */}
       <div className="shrink-0 border-b border-[#262626] px-4 py-3 bg-[#0A0A0A] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -548,7 +548,7 @@ export function ChatPanel({
       <div
         ref={chatContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 space-y-6"
+        className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-6 sm:px-6 space-y-6"
       >
         {historyLoading ? (
           <p role="status" className="text-xs text-[#A3A3A3]">Loading conversation…</p>
@@ -657,7 +657,7 @@ export function ChatPanel({
             }}
             disabled={!documentReady || isStreaming}
             placeholder={!documentReady ? 'Chat is available once the document is ready.' : isStreaming ? progress : 'Ask a question about this document...'}
-            className="flex-1 min-h-[38px] max-h-[140px] resize-none bg-transparent px-2 py-1 text-xs text-[#FFFFFF] placeholder:text-[#737373] focus:outline-none disabled:opacity-50"
+            className="min-w-0 flex-1 min-h-[38px] max-h-[140px] resize-none bg-transparent px-2 py-1 text-xs text-[#FFFFFF] placeholder:text-[#737373] focus:outline-none disabled:opacity-50"
             rows={1}
           />
           {isStreaming && <button type="button" onClick={() => streamAbort.current?.abort()} className="px-2 text-xs underline">Cancel</button>}

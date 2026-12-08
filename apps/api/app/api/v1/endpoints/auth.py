@@ -39,12 +39,13 @@ class InferenceAuthorizationChange(BaseModel):
 def get_inference_authorization(response: Response, user_id: str = Depends(get_current_user)):
     response.headers["Cache-Control"] = "no-store"
     try:
+        eligible = inference_authorization.eligible(user_id)
         authorized, can_revoke = inference_authorization.authorization_state(user_id)
     except Exception:
         raise HTTPException(503, "Inference authorization is temporarily unavailable.") from None
     return InferenceAuthorization(
         version=inference_authorization.POLICY_VERSION, notice=inference_authorization.POLICY_NOTICE,
-        eligible=inference_authorization.eligible(user_id), authorized=authorized, can_revoke=can_revoke,
+        eligible=eligible, authorized=authorized, can_revoke=can_revoke,
     )
 
 
@@ -53,8 +54,12 @@ def update_inference_authorization(
     change: InferenceAuthorizationChange, response: Response, user_id: str = Depends(get_current_user),
 ):
     if change.authorized:
-        if not inference_authorization.eligible(user_id):
-            raise HTTPException(403, "This account is outside the document chat beta.")
+        try:
+            eligible = inference_authorization.eligible(user_id)
+        except Exception:
+            raise HTTPException(503, "Inference authorization is temporarily unavailable.") from None
+        if not eligible:
+            raise HTTPException(403, "Document chat is unavailable for this account.")
         if change.version != inference_authorization.POLICY_VERSION:
             raise HTTPException(409, "The inference notice changed. Read the current notice and try again.")
     try:

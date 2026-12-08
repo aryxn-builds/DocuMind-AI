@@ -6,14 +6,10 @@ Never hardcode secrets here.
 """
 
 from typing import Literal
-from uuid import UUID
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-MAX_BGE_BETA_USERS = 5
 
 
 class Settings(BaseSettings):
@@ -156,7 +152,6 @@ class Settings(BaseSettings):
     bge_artifact_dir: str = "/opt/bge"
     bge_allow_uploads: bool = False
     bge_allow_chat: bool = False
-    bge_canary_users: set[UUID] = Field(default_factory=set)
     groq_document_scope: Literal["disabled", "synthetic_canary", "authorized_documents"] = "disabled"
 
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
@@ -189,11 +184,6 @@ class Settings(BaseSettings):
         default="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg",
         description="Comma-separated list of allowed MIME types.",
     )
-
-    def bge_beta_includes(self, user_id: str | None) -> bool:
-        return (0 < len(self.bge_canary_users) <= MAX_BGE_BETA_USERS
-                and user_id is not None and UUID(user_id) in self.bge_canary_users)
-
 
 # Singleton settings instance — import this everywhere.
 settings = Settings()

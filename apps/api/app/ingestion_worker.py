@@ -17,7 +17,7 @@ from qdrant_client.http.exceptions import ResponseHandlingException
 from app.ai.processing_orchestrator import InvalidDocument, LeaseLost, ProcessingOrchestrator
 from app.ai.embedding_profile import BGE
 from app.ai.qdrant_service import QdrantService, VectorSchemaMismatch
-from app.core.config import MAX_BGE_BETA_USERS, settings
+from app.core.config import settings
 from app.repositories import job_repository
 from app.embedding_migration import migrate_document
 from app.services.quota_service import QuotaDenied
@@ -160,8 +160,6 @@ def run_worker(stop: threading.Event) -> None:
     local_embeddings = settings.embedding_provider == "bge"
     if not local_embeddings and not settings.allow_legacy_model_pipeline:
         raise RuntimeError("The legacy model pipeline is disabled.")
-    if local_embeddings and not 0 < len(settings.bge_canary_users) <= MAX_BGE_BETA_USERS:
-        raise RuntimeError("The BGE worker requires an explicit beta allowlist of one to five accounts.")
     context = multiprocessing.get_context("spawn")
     active: dict[str, ActiveAttempt] = {}
     interval = settings.ingestion_poll_seconds

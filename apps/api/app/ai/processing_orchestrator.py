@@ -10,7 +10,8 @@ from PIL import Image
 
 from app.ai.adapters.factory import get_adapter
 from app.ai.chunker import Chunker
-from app.ai.embedding_service import EmbeddingService
+from app.ai.embedding_profile import BGE
+from app.ai.embedding_service import EmbeddingService, configured_embeddings
 from app.ai.qdrant_service import QdrantService
 from app.ai.summarization_service import SummarizationService
 from app.ai.vision_service import VisionEnrichmentService
@@ -32,11 +33,12 @@ class InvalidDocument(Exception):
 
 class ProcessingOrchestrator:
     def __init__(self) -> None:
-        self.vision_service = VisionEnrichmentService()
+        self.local_embeddings = settings.embedding_provider == "bge"
+        self.vision_service = None if self.local_embeddings else VisionEnrichmentService()
         self.chunker = Chunker()
-        self.summarization_service = SummarizationService()
-        self.embedding_service = EmbeddingService()
-        self.qdrant_service = QdrantService()
+        self.summarization_service = None if self.local_embeddings else SummarizationService()
+        self.embedding_service = configured_embeddings() if self.local_embeddings else EmbeddingService()
+        self.qdrant_service = QdrantService(BGE) if self.local_embeddings else QdrantService()
 
     def run(self, job: dict) -> None:
         document_id, user_id = job["document_id"], job["user_id"]
@@ -50,7 +52,7 @@ class ProcessingOrchestrator:
             logger.info("ingestion.stage job=%s stage=%s", job["job_id"], name)
 
         stage("downloading")
-        if file_type not in ALLOWED_MIME_TYPES.values():
+        if file_type not in ALLOWED_MIME_TYPES.values() or (self.local_embeddings and file_type.startswith("image/")):
             raise InvalidDocument
         try:
             storage_service.require_document_path(path, user_id=user_id, document_id=document_id)
@@ -105,11 +107,16 @@ class ProcessingOrchestrator:
             (time.monotonic() - parse_started) * 1000,
         )
 
+        if self.local_embeddings and file_type == "application/pdf":
+            pages_with_text = {block.page_number for block in document.blocks if block.content.strip()}
+            if not set(range(1, document.page_count + 1)).issubset(pages_with_text):
+                raise InvalidDocument("This PDF contains pages that require OCR.")
         stage("enriching")
-        try:
-            document = self.vision_service.enrich(document)
-        except Exception as exc:
-            logger.warning("ingestion.vision_skipped error_type=%s", type(exc).__name__)
+        if self.vision_service:
+            try:
+                document = self.vision_service.enrich(document)
+            except Exception as exc:
+                logger.warning("ingestion.vision_skipped error_type=%s", type(exc).__name__)
 
         stage("chunking")
         chunks = self.chunker.chunk(document)
@@ -117,12 +124,11 @@ class ProcessingOrchestrator:
             raise InvalidDocument
 
         stage("summarizing")
-        try:
-            chunks.extend(
-                asyncio.run(self.summarization_service.summarize_document(document, chunks))
-            )
-        except Exception as exc:
-            logger.warning("ingestion.summary_skipped error_type=%s", type(exc).__name__)
+        if self.summarization_service:
+            try:
+                chunks.extend(asyncio.run(self.summarization_service.summarize_document(document, chunks)))
+            except Exception as exc:
+                logger.warning("ingestion.summary_skipped error_type=%s", type(exc).__name__)
         for position, chunk in enumerate(chunks):
             chunk.chunk_id = str(uuid.uuid5(generation, str(position)))
 
@@ -143,6 +149,10 @@ class ProcessingOrchestrator:
         self.qdrant_service.upsert(
             vectors, user_id, generation=str(generation), before_batch=lambda: stage("indexing")
         )
+        if self.local_embeddings:
+            stage("indexing")
+            self.qdrant_service.verify_bge_generation(document_id, user_id, str(generation),
+                                                      [chunk.chunk_id for chunk in chunks])
         logger.info(
             "ingestion.indexed job=%s duration_ms=%.2f",
             job["job_id"],

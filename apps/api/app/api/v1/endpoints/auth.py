@@ -1,9 +1,10 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.core.security import get_current_user
+from app.services import inference_authorization
 
 router = APIRouter()
 
@@ -18,3 +19,46 @@ def get_me(user_id: str = Depends(get_current_user)) -> Any:
     In a full implementation, this might fetch the profile from the database.
     """
     return {"id": user_id, "message": "Authenticated successfully"}
+
+
+class InferenceAuthorization(BaseModel):
+    version: str
+    notice: str
+    eligible: bool
+    authorized: bool
+    can_revoke: bool
+
+
+class InferenceAuthorizationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: str
+    authorized: StrictBool
+
+
+@router.get("/me/inference-authorization", response_model=InferenceAuthorization)
+def get_inference_authorization(response: Response, user_id: str = Depends(get_current_user)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        authorized, can_revoke = inference_authorization.authorization_state(user_id)
+    except Exception:
+        raise HTTPException(503, "Inference authorization is temporarily unavailable.") from None
+    return InferenceAuthorization(
+        version=inference_authorization.POLICY_VERSION, notice=inference_authorization.POLICY_NOTICE,
+        eligible=inference_authorization.eligible(user_id), authorized=authorized, can_revoke=can_revoke,
+    )
+
+
+@router.post("/me/inference-authorization", response_model=InferenceAuthorization)
+def update_inference_authorization(
+    change: InferenceAuthorizationChange, response: Response, user_id: str = Depends(get_current_user),
+):
+    if change.authorized:
+        if not inference_authorization.eligible(user_id):
+            raise HTTPException(403, "This account is outside the document chat beta.")
+        if change.version != inference_authorization.POLICY_VERSION:
+            raise HTTPException(409, "The inference notice changed. Read the current notice and try again.")
+    try:
+        inference_authorization.save_authorization(user_id, change.authorized)
+    except Exception:
+        raise HTTPException(503, "Inference authorization is temporarily unavailable.") from None
+    return get_inference_authorization(response, user_id)

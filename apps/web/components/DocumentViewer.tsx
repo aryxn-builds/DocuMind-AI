@@ -13,6 +13,7 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
   const [preview, setPreview] = useState<
     { documentId: string; accessToken: string; url: string | null } | null
   >(null)
+  const [attempt, setAttempt] = useState(0)
   const currentPreview = preview?.documentId === documentId && preview.accessToken === accessToken
     ? preview
     : null
@@ -28,7 +29,8 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
           headers: {
             'Authorization': `Bearer ${accessToken}`
           },
-          signal: abortController.signal
+          signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(20_000)]),
+          cache: 'no-store',
         })
         if (!res.ok) throw new Error('Document unavailable')
         const data: { url: string } = await res.json()
@@ -44,11 +46,11 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
 
     fetchUrl()
     return () => abortController.abort()
-  }, [documentId, accessToken, API_URL])
+  }, [documentId, accessToken, API_URL, attempt])
 
   if (!currentPreview) {
     return (
-      <div className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
+      <div role="status" className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
           <p className="text-sm font-medium text-zinc-500">Loading document...</p>
@@ -66,6 +68,10 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
           </div>
           <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">Document unavailable</p>
           <p className="text-xs text-zinc-500">This document cannot be previewed right now.</p>
+          <button type="button" className="text-sm underline" onClick={() => {
+            setPreview(null)
+            setAttempt(value => value + 1)
+          }}>Retry preview</button>
         </div>
       </div>
     )

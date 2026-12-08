@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import { Suspense } from 'react'
-import { signout } from '../login/actions'
+import { signout } from '@/app/login/actions'
 import { createClient } from '@/utils/supabase/server'
 import { redirect } from 'next/navigation'
 import { DocumentDashboard } from '@/components/DocumentDashboard'
 import { PublicDemo } from '@/components/PublicDemo'
 import { publicDemoAvailable } from '@/utils/supabase/email-auth'
-import { LogOut } from 'lucide-react'
 import { readLibraryPage } from '@/utils/supabase/document-library'
+import { SignOutButton } from '@/components/SignOutButton'
 
 async function DocumentLibrary({ supabase, ownerId }: {
   supabase: Awaited<ReturnType<typeof createClient>>
@@ -23,7 +23,6 @@ export default async function DashboardPage({
   searchParams: Promise<{ demo?: string | string[] }>
 }) {
   const supabase = await createClient()
-  const query = await searchParams
 
   const {
     data: { user },
@@ -35,7 +34,7 @@ export default async function DashboardPage({
   if (publicDemoAvailable && !user.email_confirmed_at) {
     redirect('/verify-email')
   }
-  const showDemo = publicDemoAvailable && query.demo === '1'
+  const showDemo = publicDemoAvailable && (await searchParams).demo === '1'
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950 font-sans selection:bg-zinc-200 dark:selection:bg-zinc-800">
@@ -52,13 +51,7 @@ export default async function DashboardPage({
           </div>
           <div className="w-px h-4 bg-zinc-200 dark:bg-zinc-800 hidden sm:block"></div>
           <form action={signout}>
-            <button
-              type="submit"
-              className="flex items-center gap-1.5 text-sm font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
+            <SignOutButton />
           </form>
         </div>
       </header>

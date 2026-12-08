@@ -7,7 +7,8 @@ PROTECTED = re.compile(
     r"(?ms)(^```[^\n]*\n.*?(?:^```[^\n]*$|\Z)|^~~~[^\n]*\n.*?(?:^~~~[^\n]*$|\Z)"
     r"|(`+)[^\n]*?\2|\$\$.*?\$\$|(?<!\$)\$[^\n$]+\$)"
 )
-SOURCE = re.compile(r"\[Source(?:\s*:\s*|\s+)(\d+)\]", re.IGNORECASE)
+SOURCE = re.compile(r"(?<![\\\[])\[Source(?:\s*:\s*|\s+)(\d+)\](?![\[\](])", re.IGNORECASE)
+SOURCE_LIKE = re.compile(r"\[{1,2}\s*sources?\b[^\n\]]*\]?", re.IGNORECASE)
 FOREIGN_CITATION = re.compile(r"\u3010[^\u3011\n]{1,100}\u2020[^\u3011\n]{1,100}\u3011")
 HTML_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 SEPARATOR = re.compile(r":?-{3,}:?")
@@ -98,7 +99,7 @@ def format_answer(text: str, verified_labels: Collection[str]) -> tuple[str, lis
     labels = []
     for protected, segment in _segments(text):
         if not protected:
-            if FOREIGN_CITATION.search(segment):
+            if FOREIGN_CITATION.search(segment) or SOURCE_LIKE.search(SOURCE.sub("", segment)):
                 return "", []
             segment = _repair_text(segment)
             for match in SOURCE.finditer(segment):
@@ -116,3 +117,10 @@ def format_answer(text: str, verified_labels: Collection[str]) -> tuple[str, lis
         for protected, segment in _segments("".join(parts))
     )
     return cleaned.strip(), labels
+
+
+def citation_failure(text: str) -> str:
+    for protected, segment in _segments(text):
+        if not protected and (SOURCE_LIKE.search(segment) or FOREIGN_CITATION.search(segment)):
+            return "invalid_citation"
+    return "missing_citation"

@@ -1,180 +1,167 @@
-import time
-import logging
-from collections.abc import AsyncGenerator
-from typing import Any
 import asyncio
-
-try:
-    from groq import APIStatusError as GroqAPIStatusError
-except ImportError:
-    GroqAPIStatusError = Exception  # fallback if groq not installed
+import logging
+import math
+import time
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, aclosing
+from typing import Any
 
 from app.ai.tracer import observe
-from app.core.config import settings
 from app.core.backend_io import blocking_io
-from app.services.quota_service import reserve_provider
+from app.core.config import settings
+from app.services.inference_authorization import permits_inference
+from app.services.quota_service import QUALIFIED_GROQ_MODEL, QuotaDenied, groq_budget_ready, reserve_provider
 
 logger = logging.getLogger(__name__)
 
-# Groq HTTP status codes that indicate the REQUEST itself is invalid.
-# These must NOT trigger a Gemini fallback – the problem is on our side.
-_GROQ_NO_RETRY_STATUS = {400, 401, 403, 422}
+
+class GenerationFailure(RuntimeError):
+    def __init__(self, reason: str, *, retry_after: int = 0):
+        self.reason = reason
+        self.retry_after = retry_after
+        super().__init__("Generation is temporarily unavailable.")
 
 
-class GenerationTruncated(RuntimeError):
+class GenerationTruncated(GenerationFailure):
     """The provider stopped before completing its answer."""
+
+    def __init__(self):
+        super().__init__("output_truncated")
+
+
+def generation_failure_reason(error: Exception) -> str:
+    if isinstance(error, GenerationFailure):
+        return error.reason
+    if isinstance(error, TimeoutError) or type(error).__name__ in {
+        "APITimeoutError", "ReadTimeout", "ConnectTimeout",
+    }:
+        return "provider_timeout"
+    if isinstance(error, QuotaDenied):
+        return "provider_admission_denied"
+    code = getattr(error, "code", None)
+    if code in ("model_not_found", "model_decommissioned", "model_not_available"):
+        return "model_unavailable"
+    status = getattr(error, "status_code", None) or code
+    return {
+        400: "provider_request_rejected",
+        401: "provider_authentication",
+        403: "provider_permission",
+        404: "model_unavailable",
+        422: "provider_request_rejected",
+        429: "provider_rate_limit",
+    }.get(status, "provider_unavailable")
 
 
 class AIGateway:
-    """
-    Provider-agnostic AI Gateway.
-    Routes requests to Groq (primary) or Gemini (fallback) and streams responses.
-    """
-    
-    _groq_permanently_failed = False
+    """Run configured models on one approved provider with bounded failover."""
 
     def __init__(self):
-        self._retry_after = 0.0
+        self.provider = settings.default_llm_provider
         self.groq_api_key = settings.groq_api_key
         self.gemini_api_key = settings.gemini_api_key
-
+        self.groq_model = settings.groq_model
+        self.groq_fallback_model = settings.groq_fallback_model
+        self.gemini_model = settings.gemini_chat_model
+        self.gemini_fallback_model = settings.gemini_fallback_model
         self.groq_client = None
         self._groq_client_loop = None
-
         self.gemini_client = None
         self._gemini_client_loop = None
-
-        self.groq_model = settings.groq_model
-        self.groq_fallback_model = getattr(settings, 'groq_fallback_model', 'openai/gpt-oss-120b')
-        self.gemini_model = settings.gemini_chat_model
+        self._cooldowns: dict[tuple[str, str], tuple[float, str]] = {}
 
     @observe(name="ai_gateway.stream_chat", capture_input=False, capture_output=False)
-    async def stream_chat(self, messages: list[dict[str, Any]]) -> AsyncGenerator[dict[str, Any], None]:
-        if time.monotonic() < self._retry_after:
-            raise RuntimeError("Generation is temporarily unavailable.")
-        try:
-            async for token in self._stream_available(messages):
-                yield token
-        except Exception as error:
-            status = getattr(error, "status_code", None) or getattr(error, "code", None)
-            if status in (401, 403, 404, 429, 500, 502, 503, 504) or type(error) is RuntimeError:
-                self._retry_after = time.monotonic() + 15
-            raise
+    async def stream_chat(
+        self, messages: list[dict[str, Any]], *, model: str | None = None, user_id: str | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        provider = self.provider
+        if settings.embedding_provider == "bge" and (not groq_budget_ready() or provider != "groq"
+                or self.groq_model != QUALIFIED_GROQ_MODEL or self.groq_fallback_model
+                or settings.groq_document_scope == "disabled"):
+            raise GenerationFailure("provider_admission_denied")
+        if provider == "groq" and self.groq_api_key:
+            stream = self._stream_groq
+            models = (self.groq_model, self.groq_fallback_model)
+        elif provider == "gemini" and self.gemini_api_key:
+            stream = self._stream_gemini
+            models = (self.gemini_model, self.gemini_fallback_model)
+        else:
+            logger.warning("generation.route_skipped reason=provider_unavailable")
+            raise GenerationFailure("provider_unavailable")
 
-    async def _stream_available(self, messages: list[dict[str, Any]]) -> AsyncGenerator[dict[str, Any], None]:
-        start_time = time.perf_counter()
-        ttft_ms = None
-        
-        async def _log_perf(provider: str, error: str = "none", fallback: bool = False):
-            total_ms = int((time.perf_counter() - start_time) * 1000)
-            t_ttft = ttft_ms if ttft_ms is not None else 0
-            logger.info(f"[PERF_CHAT] provider={provider} ttft_ms={t_ttft} llm_total_ms={total_ms} fallback={fallback} error={error}")
+        reason = "provider_unavailable"
+        retry_in = 0
+        for route in dict.fromkeys(models):
+            if not route or (model is not None and route != model):
+                continue
+            key = (provider, route)
+            retry_after, last_reason = self._cooldowns.get(key, (0, "provider_unavailable"))
+            remaining = retry_after - time.monotonic()
+            if remaining > 0:
+                reason = last_reason
+                retry_in = math.ceil(remaining)
+                logger.info("generation.route_skipped provider=%s model=%s reason=%s", provider, route, reason)
+                continue
 
-        last_error = None
-        if self.groq_api_key and not self.__class__._groq_permanently_failed:
+            started = time.perf_counter()
+            first_token_ms = None
+            attempt_reason = "cancelled"
             try:
-                logger.info(f"Attempting primary LLM provider (Groq: {self.groq_model})")
-                yielded_any = False
-                async for chunk in self._stream_groq(messages, model=self.groq_model):
-                    yielded_any = True
-                    if ttft_ms is None:
-                        ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                    yield chunk
-                if yielded_any:
-                    await _log_perf("groq")
-                    return
-                logger.warning(f"Groq primary model ({self.groq_model}) returned 0 tokens. Falling back.")
-            except GroqAPIStatusError as e:
-                last_error = e
-                if yielded_any:
-                    raise
-                status_code = getattr(e, 'status_code', 500)
-                if status_code in _GROQ_NO_RETRY_STATUS:
-                    logger.error(f"Groq rejected request ({status_code})")
-                    await _log_perf("groq", error=str(status_code))
-                    raise
-                else:
-                    logger.warning(f"Groq primary model ({self.groq_model}) failed ({status_code})")
-            except Exception as e:
-                if yielded_any or isinstance(e, GenerationTruncated):
-                    raise
-                logger.warning("generation.groq_failed error_type=%s", type(e).__name__)
+                async with asyncio.timeout(settings.generation_route_timeout_seconds):
+                    stream_args = {"model": route}
+                    if settings.embedding_provider == "bge":
+                        stream_args["user_id"] = user_id
+                    async with aclosing(stream(messages, **stream_args)) as tokens:
+                        async for token in tokens:
+                            if first_token_ms is None:
+                                first_token_ms = round((time.perf_counter() - started) * 1000)
+                            yield token
+                if first_token_ms is None:
+                    raise GenerationFailure("empty_generation")
+                attempt_reason = "ok"
+                self._cooldowns.pop(key, None)
+                return
+            except Exception as error:
+                reason = attempt_reason = generation_failure_reason(error)
+                retry_in = error.retry_after if isinstance(error, QuotaDenied) else 0
+                if reason in {"provider_unavailable", "provider_timeout", "provider_rate_limit",
+                              "empty_generation", "model_unavailable"}:
+                    delay = 300 if reason == "model_unavailable" else 15
+                    if reason == "provider_rate_limit":
+                        response = getattr(error, "response", None)
+                        headers = getattr(response, "headers", {})
+                        retry_after = headers.get("Retry-After", "")
+                        if retry_after.isdecimal():
+                            delay = min(86400, max(delay, int(retry_after)))
+                        retry_in = delay
+                        remaining_limits = [
+                            int(value) if (value := headers.get(name, "")).isdecimal() else None
+                            for name in ("x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens")
+                        ]
+                        logger.warning(
+                            "generation.rate_limited provider=%s retry_after_s=%d remaining_requests=%s remaining_tokens=%s",
+                            provider, delay, *remaining_limits,
+                        )
+                    self._cooldowns[key] = (time.monotonic() + delay, reason)
+                if reason in {"provider_authentication", "provider_permission"}:
+                    for configured in filter(None, models):
+                        self._cooldowns[(provider, configured)] = (time.monotonic() + 300, reason)
+                if first_token_ms is not None or reason in {
+                    "output_truncated", "provider_request_rejected", "provider_authentication",
+                    "provider_permission", "provider_output_rejected", "generation_input_too_large",
+                }:
+                    raise GenerationFailure(reason, retry_after=retry_in) from None
+            finally:
+                logger.info(
+                    "generation.attempt provider=%s model=%s reason=%s ttft_ms=%s elapsed_ms=%d",
+                    provider, route, attempt_reason, first_token_ms,
+                    round((time.perf_counter() - started) * 1000),
+                )
 
-            if self.groq_fallback_model and self.groq_fallback_model != self.groq_model:
-                try:
-                    logger.info(f"Attempting secondary LLM provider (Groq fallback: {self.groq_fallback_model})")
-                    yielded_any = False
-                    async for chunk in self._stream_groq(messages, model=self.groq_fallback_model):
-                        yielded_any = True
-                        if ttft_ms is None:
-                            ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                        yield chunk
-                    if yielded_any:
-                        await _log_perf("groq_secondary", fallback=True)
-                        return
-                    logger.warning(f"Groq secondary model ({self.groq_fallback_model}) returned 0 tokens. Falling back.")
-                except GroqAPIStatusError as e:
-                    last_error = e
-                    if yielded_any:
-                        raise
-                    status_code = getattr(e, 'status_code', 500)
-                    if status_code in _GROQ_NO_RETRY_STATUS:
-                        logger.error(f"Groq fallback rejected request ({status_code})")
-                        await _log_perf("groq_secondary", error=str(status_code))
-                        raise
-                    logger.warning(f"Groq secondary model failed ({status_code})")
-                except Exception as e:
-                    if yielded_any or isinstance(e, GenerationTruncated):
-                        raise
-                    logger.warning("generation.groq_fallback_failed error_type=%s", type(e).__name__)
+        raise GenerationFailure(reason, retry_after=retry_in)
 
-        if self.gemini_api_key:
-            logger.info(f"Attempting fallback LLM provider (Gemini: {self.gemini_model})")
-            try:
-                ttft_ms = None  # reset ttft for fallback
-                yielded_any = False
-                async for chunk in self._stream_gemini(messages, model=self.gemini_model):
-                    yielded_any = True
-                    if ttft_ms is None:
-                        ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                    yield chunk
-                if yielded_any:
-                    await _log_perf("gemini", fallback=True)
-                    return
-                logger.warning(f"Primary Gemini model ({self.gemini_model}) returned 0 tokens. Falling back.")
-            except Exception as e:
-                last_error = e
-                if yielded_any or isinstance(e, GenerationTruncated):
-                    raise
-                logger.warning("generation.gemini_failed error_type=%s", type(e).__name__)
-                
-                gemini_fallback = getattr(settings, 'gemini_fallback_model', None)
-                if gemini_fallback and gemini_fallback != self.gemini_model:
-                    logger.info(f"Attempting secondary LLM provider (Gemini fallback: {gemini_fallback})")
-                    try:
-                        ttft_ms = None
-                        yielded_any = False
-                        async for chunk in self._stream_gemini(messages, model=gemini_fallback):
-                            yielded_any = True
-                            if ttft_ms is None:
-                                ttft_ms = int((time.perf_counter() - start_time) * 1000)
-                            yield chunk
-                        if yielded_any:
-                            await _log_perf("gemini_secondary", fallback=True)
-                            return
-                    except Exception as secondary_err:
-                        last_error = secondary_err
-                        if yielded_any or isinstance(secondary_err, GenerationTruncated):
-                            raise
-                        logger.warning("generation.gemini_fallback_failed error_type=%s", type(secondary_err).__name__)
-                        await _log_perf("gemini_secondary", error="fallback_failed", fallback=True)
-
-        await _log_perf("none", error="all_failed")
-        if last_error is not None and (getattr(last_error, "status_code", None) or getattr(last_error, "code", None)):
-            raise last_error
-        raise RuntimeError("No LLM providers available or all providers failed.")
-
-    async def _stream_groq(self, messages: list[dict[str, Any]], model: str = None) -> AsyncGenerator[dict[str, Any], None]:
+    async def _stream_groq(
+        self, messages: list[dict[str, Any]], model: str | None = None, *, user_id: str | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
         import groq
         current_loop = asyncio.get_running_loop()
         if not self.groq_client or self._groq_client_loop is not current_loop:
@@ -183,33 +170,77 @@ class AIGateway:
             
         use_model = model or self.groq_model
         estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
-        if estimated > settings.generation_input_bytes:
-            raise ValueError("Generation input is too large.")
-        await blocking_io(reserve_provider, "groq", use_model, estimated + settings.generation_output_tokens)
-        stream = await self.groq_client.chat.completions.create(
-            messages=messages,
-            model=use_model,
-            temperature=0.1,
-            max_completion_tokens=settings.generation_output_tokens,
-            stream=True
-        )
-        async for chunk in stream:
-            if not chunk.choices:
-                continue
-            if chunk.choices[0].finish_reason == "length":
-                raise GenerationTruncated()
-            content = chunk.choices[0].delta.content
-            if content:
-                yield {
-                    "content": content,
-                    "model": use_model,
-                    "provider": "groq"
-                }
+        private_bge = settings.embedding_provider == "bge"
+        if private_bge:
+            # UTF-8 bytes conservatively bound text tokens. Reserve framing and the entire completion.
+            estimated += 64 + 16 * len(messages)
+        policy = settings.provider_free_budgets.get(f"groq/{use_model}", {})
+        if (estimated > settings.generation_input_bytes or (private_bge and
+                estimated + settings.generation_output_tokens > policy.get("tokens_per_minute", 0))):
+            raise GenerationFailure("generation_input_too_large")
+        reserved_tokens = estimated + settings.generation_output_tokens
+        await blocking_io(reserve_provider, "groq", use_model, reserved_tokens, user_id=user_id)
+        finished = False
+        params = dict(messages=messages, model=use_model, temperature=0.1,
+                      max_completion_tokens=settings.generation_output_tokens, stream=True)
+        async with AsyncExitStack() as stack:
+            completions = self.groq_client.chat.completions
+            if private_bge:
+                for attempt in range(2):
+                    try:
+                        authorized = await blocking_io(permits_inference, user_id)
+                    except Exception:
+                        raise GenerationFailure("inference_authorization_unavailable") from None
+                    if not authorized:
+                        raise GenerationFailure("inference_authorization_required")
+                    try:
+                        response = await stack.enter_async_context(
+                            completions.with_streaming_response.create(**params, service_tier="on_demand", store=False)
+                        )
+                        break
+                    except groq.RateLimitError as error:
+                        retry_after = error.response.headers.get("Retry-After", "")
+                        if attempt or retry_after not in {"1", "2"}:
+                            raise
+                        await asyncio.sleep(int(retry_after))
+                        try:
+                            await blocking_io(reserve_provider, "groq", use_model, reserved_tokens, user_id=user_id)
+                        except QuotaDenied:
+                            raise error from None
+                for header, budget, ceiling in (
+                    ("x-ratelimit-limit-requests", "requests_per_day", 1000),
+                    ("x-ratelimit-limit-tokens", "tokens_per_minute", 8000),
+                ):
+                    value = response.headers.get(header, "")
+                    if not value.isdecimal() or not policy[budget] <= int(value) <= ceiling:
+                        raise GenerationFailure("provider_permission")
+                stream = await response.parse()
+            else:
+                stream = await completions.create(**params)
+            await stack.enter_async_context(stream)
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                reason = chunk.choices[0].finish_reason
+                if reason == "length":
+                    raise GenerationTruncated()
+                if reason:
+                    if reason != "stop":
+                        raise GenerationFailure("provider_output_rejected")
+                    finished = True
+                content = chunk.choices[0].delta.content
+                if content:
+                    yield {
+                        "content": content,
+                        "model": use_model,
+                        "provider": "groq"
+                    }
+        if not finished:
+            raise GenerationTruncated()
 
     async def _stream_gemini(self, messages: list[dict[str, Any]], model: str = None) -> AsyncGenerator[dict[str, Any], None]:
         from google import genai
         from google.genai import types
-        from google.genai.errors import APIError
 
         current_loop = asyncio.get_running_loop()
         if not self.gemini_client or self._gemini_client_loop is not current_loop:
@@ -219,7 +250,7 @@ class AIGateway:
         use_model = model or self.gemini_model
         estimated = sum(len(message["content"].encode("utf-8")) for message in messages)
         if estimated > settings.generation_input_bytes:
-            raise ValueError("Generation input is too large.")
+            raise GenerationFailure("generation_input_too_large")
         gemini_messages = []
         system_instruction = None
         for msg in messages:
@@ -230,72 +261,32 @@ class AIGateway:
             elif msg["role"] == "assistant":
                 gemini_messages.append({"role": "model", "parts": [{"text": msg["content"]}]})
 
-        max_attempts = 3
-        base_delay = 2
-
-        for attempt in range(max_attempts):
-            await blocking_io(reserve_provider, "gemini", use_model, estimated + settings.generation_output_tokens)
-            yielded = False
-            try:
-                response = await self.gemini_client.aio.models.generate_content_stream(
-                    model=use_model,
-                    contents=gemini_messages,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        max_output_tokens=settings.generation_output_tokens,
-                        automatic_function_calling={"disable": True}
-                    )
-                )
-
-                iterator = response.__aiter__()
-                first_chunk = await iterator.__anext__()
-                if any(candidate.finish_reason == "MAX_TOKENS" for candidate in first_chunk.candidates or []):
-                    raise GenerationTruncated()
-                
-                if first_chunk.text:
-                    yielded = True
-                    yield {
-                        "content": first_chunk.text,
-                        "model": use_model,
-                        "provider": "gemini"
-                    }
-
-                async for chunk in iterator:
-                    if any(candidate.finish_reason == "MAX_TOKENS" for candidate in chunk.candidates or []):
+        await blocking_io(reserve_provider, "gemini", use_model, estimated + settings.generation_output_tokens)
+        response = await self.gemini_client.aio.models.generate_content_stream(
+            model=use_model,
+            contents=gemini_messages,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                max_output_tokens=settings.generation_output_tokens,
+                temperature=0.1,
+                automatic_function_calling={"disable": True},
+            ),
+        )
+        finished = False
+        async with aclosing(response):
+            async for chunk in response:
+                for candidate in chunk.candidates or []:
+                    reason = candidate.finish_reason
+                    if reason == "MAX_TOKENS":
                         raise GenerationTruncated()
-                    if chunk.text:
-                        yielded = True
-                        yield {
-                            "content": chunk.text,
-                            "model": use_model,
-                            "provider": "gemini"
-                        }
-                return
-
-            except APIError as e:
-                if yielded:
-                    raise
-                if getattr(e, 'code', 500) in (429, 500, 503) and attempt < max_attempts - 1:
-                    # Fast-fail if this is the primary model so we can route to secondary fallback instantly
-                    if use_model == self.gemini_model:
-                        logger.warning(f"Primary Gemini model ({use_model}) {getattr(e, 'code', 500)} busy. Fast-failing to secondary fallback.")
-                        raise
-                        
-                    delay = base_delay * (2 ** attempt)
-                    logger.warning(f"Gemini error {getattr(e, 'code', 500)} Retrying in {delay}s... (Attempt {attempt + 1}/{max_attempts})")
-                    await asyncio.sleep(delay)
-                else:
-                    raise
-            except RuntimeError as e:
-                if "Event loop is closed" in str(e):
-                    # For safety, if event loop error leaks out of httpx inside the client
-                    logger.warning(f"Gemini client encountered closed event loop: {e}. Reinitializing.")
-                    self.gemini_client = genai.Client(api_key=self.gemini_api_key)
-                    self._gemini_client_loop = asyncio.get_running_loop()
-                    if attempt == max_attempts - 1:
-                        raise
-                else:
-                    raise
+                    if reason and reason != "FINISH_REASON_UNSPECIFIED":
+                        if reason != "STOP":
+                            raise GenerationFailure("provider_output_rejected")
+                        finished = True
+                if chunk.text:
+                    yield {"content": chunk.text, "model": use_model, "provider": "gemini"}
+        if not finished:
+            raise GenerationTruncated()
 
 
 gateway = AIGateway()

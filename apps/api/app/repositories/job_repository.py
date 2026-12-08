@@ -17,6 +17,10 @@ def _rpc(name: str, **params: Any) -> Any:
     return _client().rpc(f"ingestion_{name}", params).execute().data
 
 
+def _canary_users() -> list[str]:
+    return sorted(map(str, settings.bge_canary_users)) if settings.embedding_provider == "bge" else []
+
+
 def enqueue(
     document_id: UUID, user_id: str, path: str, title: str | None, object_version: str | None
 ) -> dict:
@@ -42,17 +46,19 @@ def control(document_id: UUID, user_id: str, action: str) -> dict:
 
 
 def claim() -> dict | None:
-    return _rpc(
-        "claim",
-        p_lease_seconds=settings.ingestion_lease_seconds,
-        p_user_limit=settings.ingestion_user_concurrency,
-    )
+    params = dict(p_lease_seconds=settings.ingestion_lease_seconds, p_user_limit=settings.ingestion_user_concurrency)
+    if canaries := _canary_users():
+        return _rpc("claim_canary", **params, p_canary_users=canaries)
+    job = _rpc("claim", **params)
+    if job is None and settings.embedding_provider == "bge":
+        return _rpc("claim_bge_migration", **params)
+    return job
 
 
 def heartbeat(job: dict) -> bool:
     return (
         _rpc(
-            "heartbeat",
+            "heartbeat_bge_migration" if job.get("embedding_migration") else "heartbeat",
             p_job=job["job_id"],
             p_attempt=job["attempt_id"],
             p_lease_seconds=settings.ingestion_lease_seconds,
@@ -74,6 +80,11 @@ def finish(
     error: str | None = None,
     delay: int | None = None,
 ) -> bool:
+    if job.get("embedding_migration"):
+        return finish_migration(job, delay=delay)
+    if settings.embedding_provider == "bge" and error is None:
+        return _rpc("finish_bge", p_job=job["job_id"], p_attempt=job["attempt_id"],
+                    p_chunks=chunks, p_page_count=pages, p_metadata=metadata) is True
     return (
         _rpc(
             "finish",
@@ -90,6 +101,8 @@ def finish(
 
 
 def claim_cleanup() -> dict | None:
+    if canaries := _canary_users():
+        return _rpc("claim_cleanup_canary", p_canary_users=canaries)
     return _rpc("claim_cleanup")
 
 
@@ -122,8 +135,27 @@ def get_job_by_document(document_id: UUID, user_id: str) -> dict | None:
 
 
 def advertise_worker() -> None:
-    _rpc("advertise_worker")
+    if settings.embedding_provider == "bge":
+        _rpc("advertise_bge_worker", p_canary_users=_canary_users())
+    else:
+        _rpc("advertise_worker")
 
 
 def worker_available() -> bool:
+    if settings.embedding_provider == "bge":
+        return _rpc("bge_worker_available", p_canary_users=_canary_users()) is True
     return _rpc("worker_available") is True
+
+
+def finish_migration(job: dict, *, chunk_ids: list[str] | None = None, delay: int | None = None) -> bool:
+    return _rpc("finish_bge_migration", p_job=job["job_id"], p_attempt=job["attempt_id"],
+                p_chunk_ids=chunk_ids, p_delay_seconds=delay) is True
+
+
+def enqueue_migration(document_id: UUID, user_id: UUID) -> bool:
+    return _rpc("enqueue_bge_migration", p_document=str(document_id), p_user=str(user_id)) is True
+
+
+def unpublish_migration(document_id: UUID, user_id: UUID, generation: UUID) -> bool:
+    return _rpc("unpublish_bge_migration", p_document=str(document_id), p_user=str(user_id),
+                p_generation=str(generation)) is True

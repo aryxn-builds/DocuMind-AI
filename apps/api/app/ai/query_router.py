@@ -15,6 +15,13 @@ class QueryAnalysis(BaseModel):
     is_broad: bool = False
 
 class QueryRouter:
+    def is_language_followup(self, query: str) -> bool:
+        return re.fullmatch(
+            r"(?:please\s+)?(?:give me (?:an|the) answer|answer|reply|explain (?:it|that)) "
+            r"in (?:hinglish|hindi|english)[.!?]*",
+            query.strip(), re.IGNORECASE,
+        ) is not None
+
     def analyze(self, query: str) -> QueryAnalysis:
         # Check for explicit page requests
         # Pattern captures sequences of numbers, commas, "and", "to", "-" following "page" or "pages"
@@ -54,18 +61,23 @@ class QueryRouter:
                 return QueryAnalysis(intent=QueryIntent.MULTI_PAGE_QUERY, page_numbers=page_numbers)
 
         # Check for broad/summary intent if no pages specified
-        document_reference = r"(?:(?:the|this|that|whole|entire)\s+)*(?:document|pdf|file|report)"
+        overview_query = re.sub(r"\b(\w+)(?:\s+\1\b)+", r"\1", query.strip(), flags=re.IGNORECASE)
+        document_reference = r"(?:(?:the|this|that|whole|entire)\s+)*(?:document|documnt|documnet|pdf|file|report)"
         overview_request = re.fullmatch(
             rf"(?:please\s+)?(?:(?:tell me about|explain|describe|give me (?:a )?summary of)\s+{document_reference}|what is\s+{document_reference}\s+about)(?:\s+please)?[.!?]*",
-            query.strip(), re.IGNORECASE,
+            overview_query, re.IGNORECASE,
         )
         hinglish_overview = re.fullmatch(
             r"(?:yeh? (?:document|pdf|report) kis baare (?:mein|me) hai|"
             r"(?:is|iss) (?:document|pdf|report) ke baare (?:mein|me) batao)[.!?]*",
-            query.strip(), re.IGNORECASE,
+            overview_query, re.IGNORECASE,
         )
-        if overview_request or hinglish_overview or re.search(
-            r'\b(sum{1,2}ari[sz]e|overview|entire|main points|tl;dr)\b',
+        section_comparison = re.search(
+            r"\bcompare\b.*\b(?:introduction\b.*\bconclusion|conclusion\b.*\bintroduction)\b",
+            query, re.IGNORECASE,
+        )
+        if overview_request or hinglish_overview or section_comparison or re.search(
+            r'\b(sum{1,2}ari[sz]e|summry|overview|entire|main points|tl;dr)\b',
             query, re.IGNORECASE,
         ):
             return QueryAnalysis(intent=QueryIntent.DOCUMENT_SUMMARY, is_broad=True)

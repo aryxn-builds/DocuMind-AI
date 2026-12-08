@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState } from 'react'
 import { MessageSquare, Plus, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import type { Conversation } from './DocumentWorkspaceClient'
 // Native JS date utils instead of date-fns
@@ -24,42 +24,33 @@ export function ChatHistorySidebar({
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
-  const fetchConversations = useCallback(async (signal?: AbortSignal) => {
-    if (!accessToken) return
-
-    try {
-      const res = await fetch(`${API_URL}/api/v1/conversations`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        signal
-      })
-      if (res.ok) {
-        const data: Conversation[] = await res.json()
-        console.log(
-          `[CHAT_HISTORY] sidebar_loaded conversation_count=${data.length} ` +
-            `user_ids=${[...new Set(data.map(c => c.document_id))].join(',')}`
-        )
-        setConversations(data)
-      } else {
-        console.error(`[CHAT_HISTORY] sidebar_fetch_failed status=${res.status}`)
-      }
-    } catch (e: unknown) {
-      const err = e as { name?: string }
-      if (err?.name !== 'AbortError') {
-        console.error('[CHAT_HISTORY] sidebar_fetch_error', e)
-      }
-    } finally {
-      setIsLoading(false)
-    }
-  }, [accessToken, API_URL])
-
   useEffect(() => {
-    const abortController = new AbortController()
-    fetchConversations(abortController.signal)
-    return () => abortController.abort()
-  }, [fetchConversations, refreshTrigger])
+    if (!accessToken) return
+    const controller = new AbortController()
+    const { signal } = controller
+    fetch(`${API_URL}/api/v1/conversations`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      cache: 'no-store',
+    }).then(async res => {
+      if (!res.ok) throw new Error('Chat history unavailable')
+      const data: Conversation[] = await res.json()
+      if (!signal.aborted) {
+        setConversations(data)
+        setLoadError(false)
+      }
+    }).catch(() => {
+      if (!signal.aborted) setLoadError(true)
+    }).finally(() => {
+      if (!signal.aborted) setIsLoading(false)
+    })
+    return () => controller.abort()
+  }, [accessToken, API_URL, refreshTrigger, attempt])
 
   const groupConversations = () => {
     const todayItems: Conversation[] = []
@@ -100,12 +91,15 @@ export function ChatHistorySidebar({
       <div className="w-16 h-full flex flex-col border-r border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/50 transition-all">
         <div className="p-4 flex flex-col items-center gap-4 shrink-0">
           <button
+            type="button"
+            aria-label="Expand chat history"
             onClick={() => setIsCollapsed(false)}
             className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors"
           >
             <ChevronRight className="w-4 h-4 text-zinc-500" />
           </button>
           <button
+            type="button"
             onClick={onNewChat}
             className="w-8 h-8 rounded-full bg-indigo-50 dark:bg-indigo-500/10 flex items-center justify-center hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors"
             title="New Chat"
@@ -123,6 +117,7 @@ export function ChatHistorySidebar({
         <h2 className="font-semibold text-sm text-zinc-900 dark:text-zinc-100">Chat History</h2>
         <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={onNewChat}
             className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors text-zinc-500"
             title="New Chat"
@@ -130,6 +125,8 @@ export function ChatHistorySidebar({
             <Plus className="w-4 h-4" />
           </button>
           <button
+            type="button"
+            aria-label="Collapse chat history"
             onClick={() => setIsCollapsed(true)}
             className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors text-zinc-500"
           >
@@ -139,11 +136,21 @@ export function ChatHistorySidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-6">
+        {loadError && (
+          <p role="alert" className="text-sm">Chat history could not load.{' '}
+            <button type="button" className="underline" onClick={() => {
+              setLoadError(false)
+              setIsLoading(true)
+              setAttempt(value => value + 1)
+            }}>Retry</button>
+          </p>
+        )}
         {isLoading ? (
-          <div className="flex justify-center p-4">
-            <span className="w-5 h-5 rounded-full border-2 border-zinc-300 border-t-indigo-500 animate-spin"></span>
+          <div role="status" className="flex justify-center p-4">
+            <span className="sr-only">Loading chats…</span>
+            <span className="w-5 h-5 rounded-full border-2 border-zinc-300 border-t-indigo-500 animate-spin" />
           </div>
-        ) : conversations.length === 0 ? (
+        ) : conversations.length === 0 && !loadError ? (
           <div className="text-center p-4">
             <p className="text-sm text-zinc-500">No recent chats.</p>
           </div>
@@ -156,10 +163,11 @@ export function ChatHistorySidebar({
               {group.items.map(c => (
                 <button
                   key={c.id}
+                  aria-current={activeConversationId === c.id || undefined}
                   // Pass the FULL conversation object so the parent can read document_id
                   // and navigate to the correct document workspace if needed.
                   onClick={() => onSelectConversation(c)}
-                  className={`w-full text-left p-2 rounded-lg transition-colors flex items-start gap-3 ${
+                  className={`w-full text-left p-2 rounded-lg transition-colors flex items-start gap-3 active:opacity-70 ${
                     activeConversationId === c.id
                       ? 'bg-zinc-200/60 dark:bg-zinc-800/60'
                       : 'hover:bg-zinc-200/40 dark:hover:bg-zinc-800/40'

@@ -6,10 +6,14 @@ Never hardcode secrets here.
 """
 
 from typing import Literal
+from uuid import UUID
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+MAX_BGE_BETA_USERS = 5
 
 
 class Settings(BaseSettings):
@@ -80,6 +84,8 @@ class Settings(BaseSettings):
     user_active_streams: int = Field(default=2, ge=1, le=32)
     provider_free_budgets: dict[str, dict[str, int]] = Field(default_factory=dict)
     chat_deadline_seconds: int = Field(default=45, ge=1, le=180)
+    generation_route_timeout_seconds: float = Field(default=12, gt=0, le=60)
+    generation_repair_timeout_seconds: float = Field(default=6, gt=0, le=15)
     generation_output_tokens: int = Field(default=2500, ge=128, le=8192)
     generation_input_bytes: int = Field(default=48000, ge=8000, le=200000)
     supabase_anon_key: str = Field(default="", description="Supabase anon/public key.")
@@ -110,7 +116,7 @@ class Settings(BaseSettings):
     # --------------------------------------------------
     default_llm_provider: str = Field(
         default="groq",
-        description="Default LLM provider: groq | gemini | ollama.",
+        description="Approved chat provider: groq | gemini.",
     )
     default_embedding_model: str = Field(
         default="BAAI/bge-small-en-v1.5",
@@ -129,7 +135,7 @@ class Settings(BaseSettings):
         description="Groq model ID for chat completions.",
     )
     groq_fallback_model: str = Field(
-        default="openai/gpt-oss-120b",
+        default="",
         description="Secondary Groq model ID if primary is unavailable.",
     )
     gemini_chat_model: str = Field(
@@ -137,7 +143,7 @@ class Settings(BaseSettings):
         description="Gemini model ID for chat completions (fallback LLM).",
     )
     gemini_fallback_model: str = Field(
-        default="gemini-3.6-flash",
+        default="",
         description="Secondary Gemini model ID if primary is unavailable.",
     )
     max_pages: int = Field(default=500, description="Document page limit.")
@@ -146,6 +152,13 @@ class Settings(BaseSettings):
     legacy_ingestion_enabled: bool = False
     ingestion_execution_mode: Literal["dedicated_worker", "disabled"] = "disabled"
     allow_legacy_model_pipeline: bool = False
+    embedding_provider: Literal["gemini", "bge"] = "gemini"
+    bge_artifact_dir: str = "/opt/bge"
+    bge_allow_uploads: bool = False
+    bge_allow_chat: bool = False
+    bge_canary_users: set[UUID] = Field(default_factory=set)
+    groq_document_scope: Literal["disabled", "synthetic_canary", "authorized_documents"] = "disabled"
+
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)
     ingestion_user_concurrency: int = Field(default=1, ge=1, le=4)
     ingestion_max_retries: int = Field(default=3, ge=0, le=10)
@@ -176,6 +189,10 @@ class Settings(BaseSettings):
         default="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg",
         description="Comma-separated list of allowed MIME types.",
     )
+
+    def bge_beta_includes(self, user_id: str | None) -> bool:
+        return (0 < len(self.bge_canary_users) <= MAX_BGE_BETA_USERS
+                and user_id is not None and UUID(user_id) in self.bge_canary_users)
 
 
 # Singleton settings instance — import this everywhere.

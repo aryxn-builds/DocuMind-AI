@@ -11,6 +11,7 @@ from app.core.config import Settings, settings
 from app.core.security import get_current_user
 from app.main import app
 from app.services import document_service
+from app.services import inference_authorization
 
 
 def test_inference_defaults_to_disabled(monkeypatch):
@@ -60,3 +61,58 @@ def test_disabled_worker_does_not_advertise_or_claim(monkeypatch):
 
     presence.assert_not_called()
     claim.assert_not_called()
+
+
+def test_five_account_beta_requires_allowlist_live_worker_and_current_authorization(monkeypatch):
+    users = {uuid4() for _ in range(5)}
+    member = str(next(iter(users)))
+    outsider = str(uuid4())
+    monkeypatch.setattr(settings, "embedding_provider", "bge")
+    monkeypatch.setattr(settings, "bge_canary_users", users)
+    monkeypatch.setattr(settings, "bge_allow_uploads", True)
+    monkeypatch.setattr(settings, "bge_allow_chat", True)
+    monkeypatch.setattr(settings, "quota_enabled", True)
+    monkeypatch.setattr(settings, "ingestion_execution_mode", "dedicated_worker")
+    monkeypatch.setattr(settings, "groq_document_scope", "authorized_documents")
+    worker = Mock(side_effect=[False, True])
+    monkeypatch.setattr(document_service.job_repository, "worker_available", worker)
+    monkeypatch.setattr(chat, "groq_budget_ready", lambda: True)
+    monkeypatch.setattr(inference_authorization, "authorization_state", Mock(return_value=(False, True)))
+
+    assert not document_service.ingestion_available(outsider)
+    worker.assert_not_called()
+    assert not document_service.ingestion_available(member)
+    assert document_service.ingestion_available(member)
+    with pytest.raises(chat.HTTPException) as error:
+        chat.require_model_pipeline(member, generation=True)
+    assert error.value.status_code == 403
+    inference_authorization.authorization_state.return_value = (True, True)
+    chat.require_model_pipeline(member, generation=True)
+    for invalid_scope in (set(), users | {uuid4()}):
+        monkeypatch.setattr(settings, "bge_canary_users", invalid_scope)
+        assert not document_service.ingestion_available(member)
+        assert not inference_authorization.permits_inference(member)
+
+
+def test_inference_permission_write_uses_authenticated_actor_and_accepts_revocation(monkeypatch):
+    member = str(uuid4())
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: member)
+    allowed = Mock(return_value=True)
+    save = Mock()
+    monkeypatch.setattr(inference_authorization, "eligible", allowed)
+    monkeypatch.setattr(inference_authorization, "save_authorization", save)
+    monkeypatch.setattr(inference_authorization, "authorization_state", lambda user_id: (False, False))
+    with TestClient(app) as client:
+        path = "/api/v1/me/inference-authorization"
+        assert client.post(path, json={"version": "obsolete", "authorized": True}).status_code == 409
+        current = {"version": inference_authorization.POLICY_VERSION, "authorized": True}
+        assert client.post(path, json={**current, "user_id": str(uuid4())}).status_code == 422
+        save.assert_not_called()
+        assert client.post(path, json=current).status_code == 200
+        save.assert_called_once_with(member, True)
+        allowed.return_value = False
+        assert client.post(path, json=current).status_code == 403
+        result = client.post(path, json={"version": "obsolete", "authorized": False})
+        assert result.status_code == 200
+        assert result.headers["Cache-Control"] == "no-store"
+        save.assert_called_with(member, False)

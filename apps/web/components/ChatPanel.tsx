@@ -1,9 +1,7 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { Sparkles, Send, Bot, AlertCircle } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 
 import { citationPage, physicalPage, type Citation } from '@/lib/citation-navigation'
 
@@ -15,13 +13,14 @@ type Message = {
 }
 
 const EMPTY_MESSAGES: Message[] = []
+const historyTtl = 15_000
+const AssistantMarkdown = lazy(() => import('./AssistantMarkdown').then(module => ({ default: module.AssistantMarkdown })))
 
 interface ChatPanelProps {
   documentId: string
   accessToken: string
   activeConversationId: string | null
   onConversationCreated: (id: string) => void
-  onMessageSent: () => void
   onCitationSelected: (citation: Citation) => void
   pageCount: number | null
   documentReady: boolean
@@ -116,12 +115,12 @@ export function ChatPanel({
   accessToken,
   activeConversationId,
   onConversationCreated,
-  onMessageSent,
   onCitationSelected,
   pageCount,
   documentReady,
 }: ChatPanelProps) {
   const [thread, setThread] = useState<{ id: string; messages: Message[] }>()
+  const history = useRef(new Map<string, { messages: Message[]; expiresAt: number }>())
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
   const [input, setInput] = useState('')
   const [composerError, setComposerError] = useState('')
@@ -130,6 +129,7 @@ export function ChatPanel({
   const [isStreaming, setIsStreaming] = useState(false)
   const [progress, setProgress] = useState('Connecting')
   const streamAbort = useRef<AbortController | null>(null)
+  const streamConversation = useRef<string | null>(null)
   useEffect(() => () => streamAbort.current?.abort(), [])
   const [autoScroll, setAutoScroll] = useState(true)
   const [answerDepth, setAnswerDepth] = useState<'low' | 'medium' | 'high'>('medium')
@@ -152,6 +152,13 @@ export function ChatPanel({
   }, [accessToken])
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+  const historyLoading = activeConversationId !== null && thread?.id !== activeConversationId
+    && historyFailure !== activeConversationId
+  const composerReady = documentReady && (!activeConversationId || thread?.id === activeConversationId)
+
+  useEffect(() => {
+    if (streamAbort.current && streamConversation.current !== activeConversationId) streamAbort.current.abort()
+  }, [activeConversationId])
 
   // ---------------------------------------------------------------------------
   // Auto-scroll
@@ -165,7 +172,7 @@ export function ChatPanel({
 
   useEffect(() => {
     if (autoScroll) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      messagesEndRef.current?.scrollIntoView({ behavior: isStreamingRef.current ? 'instant' : 'smooth' })
     }
   }, [messages, autoScroll])
 
@@ -187,37 +194,33 @@ export function ChatPanel({
       return
     }
 
+    const cached = history.current.get(activeConversationId)
+    if (cached && cached.expiresAt > Date.now()) {
+      loadedConversationIdRef.current = activeConversationId
+      setThread({ id: activeConversationId, messages: cached.messages })
+      return
+    }
+
     const abortController = new AbortController()
 
     const fetchConversation = async () => {
-      const t0 = performance.now()
       try {
         const res = await fetch(`${API_URL}/api/v1/conversations/${activeConversationId}`, {
           headers: { Authorization: `Bearer ${accessTokenRef.current}` },
           signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(30_000)]),
+          cache: 'no-store',
         })
 
         if (res.ok) {
-          const data: { messages: Message[] } = await res.json()
+          const data: { document_id: string | null; messages: Message[] } = await res.json()
           if (abortController.signal.aborted) return
-          // Do NOT overwrite state if a stream is in progress.
-          // The streaming handler owns the message list while isStreamingRef is true.
-          if (isStreamingRef.current && loadedConversationIdRef.current === activeConversationId) {
-            console.log(
-              '[CHAT_HISTORY] skipping setMessages — stream is active for conversation_id=' +
-                activeConversationId
-            )
-            return
-          }
-
-          const loadMs = Math.round(performance.now() - t0)
-          console.log(
-            `[PERF_CHAT] conversation_load_ms=${loadMs} conversation_id=${activeConversationId} ` +
-              `message_count=${(data.messages || []).length}`
-          )
-
+          if (data.document_id && data.document_id !== documentId) throw new Error('Conversation does not belong to this document')
+          const messages = data.messages || []
+          const oldest = history.current.keys().next().value
+          if (history.current.size >= 8 && oldest) history.current.delete(oldest)
+          history.current.set(activeConversationId, { messages, expiresAt: Date.now() + historyTtl })
           loadedConversationIdRef.current = activeConversationId
-          setThread({ id: activeConversationId, messages: data.messages || [] })
+          setThread({ id: activeConversationId, messages })
           setHistoryFailure(null)
         } else if (!abortController.signal.aborted) {
           setHistoryFailure(activeConversationId)
@@ -235,25 +238,23 @@ export function ChatPanel({
     return () => {
       abortController.abort()
     }
-  }, [activeConversationId, API_URL, historyAttempt])
+  }, [activeConversationId, API_URL, documentId, historyAttempt])
 
   // ---------------------------------------------------------------------------
   // Fallback: fetch persisted messages after stream ends with no content.
   // This is a safety net only — the normal path is streaming content directly.
   // ---------------------------------------------------------------------------
   const fetchConversationFallback = useCallback(
-    async (conversationId: string, question: string) => {
-      console.log(
-        '[CHAT_FALLBACK] stream produced no content — fetching persisted messages ' +
-          `conversation_id=${conversationId}`
-      )
+    async (conversationId: string, question: string, signal: AbortSignal) => {
       try {
         const res = await fetch(`${API_URL}/api/v1/conversations/${conversationId}`, {
-          signal: AbortSignal.timeout(15_000),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
           headers: { Authorization: `Bearer ${accessTokenRef.current}` },
+          cache: 'no-store',
         })
         if (res.ok) {
           const data = await res.json()
+          if (signal.aborted) return
           const msgs: Message[] = data.messages || []
           if (msgs.at(-1)?.role === 'assistant' && msgs.at(-1)?.content.trim()
               && msgs.at(-2)?.role === 'user' && msgs.at(-2)?.content === question) {
@@ -266,13 +267,10 @@ export function ChatPanel({
               }
               return { id: conversationId, messages: msgs }
             })
-            console.log(
-              `[CHAT_FALLBACK] recovered ${msgs.length} messages from DB for conversation_id=${conversationId}`
-            )
           }
         }
-      } catch (err) {
-        console.error('[CHAT_FALLBACK] failed to fetch fallback messages', err)
+      } catch {
+        return
       }
     },
     [API_URL]
@@ -284,7 +282,7 @@ export function ChatPanel({
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      if (!documentReady || !input.trim() || isStreamingRef.current) return
+      if (!composerReady || !input.trim() || isStreamingRef.current) return
 
       let currentConvoId = activeConversationId
       isStreamingRef.current = true
@@ -293,6 +291,7 @@ export function ChatPanel({
       setProgress('Connecting')
       const controller = new AbortController()
       streamAbort.current = controller
+      streamConversation.current = currentConvoId
 
       // ----- Create conversation if first message in a new chat -----
       if (!currentConvoId) {
@@ -311,8 +310,10 @@ export function ChatPanel({
           })
           if (res.ok) {
             const data = await res.json()
+            if (controller.signal.aborted) throw new Error('Request cancelled')
             if (typeof data.id !== 'string' || !data.id) throw new Error('Conversation unavailable')
             currentConvoId = data.id
+            streamConversation.current = data.id
             // Mark this conversation as already loaded locally so the subsequent activeConversationId
             // update does not trigger a stale fetchConversation() request.
             loadedConversationIdRef.current = data.id
@@ -334,6 +335,7 @@ export function ChatPanel({
       if (!currentConvoId) return
       const streamConversationId = currentConvoId
       const userMessage = input.trim()
+      history.current.delete(streamConversationId)
       setInput('')
 
       // Optimistic UI: add user message + empty assistant placeholder
@@ -352,6 +354,7 @@ export function ChatPanel({
       const t_send = performance.now()
       let firstChunkLogged = false
       let assistantContent = ''
+      let rejection: string | undefined
 
       try {
         const response = await fetch(
@@ -372,6 +375,19 @@ export function ChatPanel({
         )
 
         if (!response.ok) {
+          rejection = {
+            401: 'Your session expired. Sign in again to continue.',
+            403: 'Chat is unavailable for this account. Check External inference settings.',
+            404: 'This conversation or document is unavailable. Open the document from your library.',
+            429: 'Chat is busy or your request limit was reached. Try again shortly.',
+            503: 'Document chat is temporarily unavailable. Try again shortly.',
+          }[response.status as 401 | 403 | 404 | 429 | 503] ?? 'Chat could not start. Please try again.'
+          const retryAfter = response.headers.get('Retry-After')
+          if (response.status === 429 && retryAfter && /^\d{1,5}$/.test(retryAfter)) {
+            const seconds = Number(retryAfter)
+            const wait = seconds <= 60 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`
+            rejection = `Chat is rate limited. Try again in about ${wait}.`
+          }
           throw new Error(`Backend returned ${response.status}`)
         }
 
@@ -451,7 +467,7 @@ export function ChatPanel({
 
         // The server persists a verified answer before it sends text.
         if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
-          await fetchConversationFallback(currentConvoId, userMessage)
+          await fetchConversationFallback(currentConvoId, userMessage, controller.signal)
           setThread(prev => {
             if (prev?.id !== streamConversationId || prev.messages.at(-1)?.content.trim()) return prev
             return { id: prev.id, messages: [...prev.messages.slice(0, -1),
@@ -459,12 +475,11 @@ export function ChatPanel({
           })
         }
 
-        onMessageSent()
       } catch (e) {
-        if (!controller.signal.aborted) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
+        if (!controller.signal.aborted && !rejection) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
 
-        if (!controller.signal.aborted && assistantContent === '') {
-          await fetchConversationFallback(streamConversationId, userMessage)
+        if (!rejection && !controller.signal.aborted && assistantContent === '') {
+          await fetchConversationFallback(streamConversationId, userMessage, controller.signal)
         }
         setThread(prev => {
           if (prev?.id !== streamConversationId) return prev
@@ -473,7 +488,7 @@ export function ChatPanel({
           if (last?.role === 'assistant' && last.content === '') {
             next[next.length - 1] = {
               ...last,
-              content: '⚠ Something went wrong. Please try again.',
+              content: rejection ?? (controller.signal.aborted ? 'Response cancelled.' : 'Chat was interrupted. Please try again.'),
             }
           }
           return { id: streamConversationId, messages: next }
@@ -486,14 +501,13 @@ export function ChatPanel({
         setIsStreaming(false)
       }
     },
-    [documentReady,
+    [composerReady,
       API_URL,
       answerDepth,
       activeConversationId,
       documentId,
       input,
       onConversationCreated,
-      onMessageSent,
       fetchConversationFallback,
     ]
   )
@@ -518,6 +532,7 @@ export function ChatPanel({
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-mono text-[#737373]">Depth:</span>
           <select
+            aria-label="Answer depth"
             value={answerDepth}
             onChange={e => setAnswerDepth(e.target.value as 'low' | 'medium' | 'high')}
             className="text-xs font-mono bg-[#111111] border border-[#262626] rounded-md px-2 py-1 text-[#E5E5E5] focus:outline-none focus:border-[#404040]"
@@ -535,7 +550,9 @@ export function ChatPanel({
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 space-y-6"
       >
-        {messages.length === 0 ? (
+        {historyLoading ? (
+          <p role="status" className="text-xs text-[#A3A3A3]">Loading conversation…</p>
+        ) : messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4">
             <div className="w-9 h-9 rounded-lg bg-[#111111] border border-[#262626] flex items-center justify-center mb-3">
               <Bot className="w-4 h-4 text-[#A3A3A3]" />
@@ -565,27 +582,9 @@ export function ChatPanel({
                     <div role="status" className="h-5 text-[#A3A3A3]">{progress}</div>
                   ) : (
                     <div className="prose prose-invert prose-xs max-w-none break-words text-[#E5E5E5] [&_h1]:text-sm [&_h1]:font-semibold [&_h1]:text-white [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:text-white [&_h3]:text-xs [&_h3]:font-medium [&_h3]:text-[#A3A3A3] [&_p]:leading-relaxed [&_code]:font-mono [&_code]:text-[11px] [&_pre]:bg-[#111111] [&_pre]:border [&_pre]:border-[#262626] [&_pre]:rounded-md [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        skipHtml
-                        disallowedElements={['img']}
-                        components={{
-                          table: ({ children }) => (
-                            <div className="max-w-full overflow-x-auto">
-                              <table>{children}</table>
-                            </div>
-                          ),
-                        }}
-                      >
-                        {msg.content}
-                      </ReactMarkdown>
-                      <button
-                        type="button"
-                        className="mt-2 text-xs text-zinc-400 underline hover:text-white"
-                        onClick={() => { void navigator.clipboard.writeText(msg.content).catch(() => {}) }}
-                      >
-                        Copy answer
-                      </button>
+                      <Suspense fallback={<p className="whitespace-pre-wrap">{msg.content}</p>}>
+                        <AssistantMarkdown content={msg.content} />
+                      </Suspense>
                     </div>
                   )}
 
@@ -635,7 +634,10 @@ export function ChatPanel({
         {historyFailure && historyFailure === activeConversationId && (
           <p role="alert" className="mb-2 text-xs text-white">
             Conversation history could not load.{' '}
-            <button type="button" className="underline" onClick={() => setHistoryAttempt(value => value + 1)}>Retry</button>
+            <button type="button" className="underline" onClick={() => {
+              setHistoryFailure(null)
+              setHistoryAttempt(value => value + 1)
+            }}>Retry</button>
           </p>
         )}
         {composerError && <p role="alert" className="mb-2 text-xs text-white">{composerError}</p>}
@@ -661,7 +663,7 @@ export function ChatPanel({
           {isStreaming && <button type="button" onClick={() => streamAbort.current?.abort()} className="px-2 text-xs underline">Cancel</button>}
           <button
             type="submit"
-            disabled={!documentReady || isStreaming || !input.trim()}
+            disabled={!composerReady || isStreaming || !input.trim()}
             className="shrink-0 flex items-center justify-center w-7 h-7 rounded-md bg-[#FFFFFF] text-[#000000] hover:bg-[#E5E5E5] transition-colors disabled:opacity-30 disabled:hover:bg-[#FFFFFF]"
             title="Send question"
           >

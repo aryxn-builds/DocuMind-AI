@@ -10,6 +10,12 @@ The production-mode build and scoped ESLint passed. The loopback browser fixture
 
 Rollback is a Vercel promotion of the prior deployment or a revert of the hotfix commit. The change requires no provider configuration or data migration. How do you make a single-use token safe across a slow request, repeated user input, and a lost response?
 
+### Confirmation email investigation
+
+On December 8 at 19:43:56 IST, production Supabase Auth returned HTTP 200 for `POST /signup`. Gmail's sender account recorded the confirmation one second earlier. The external Gmail account received it in Spam and reported that it resembled previously classified spam. SPF, DKIM and DMARC passed. The live exact-email Before User Created hook was disabled. Custom SMTP used Gmail on port 587, the sender address matched the SMTP username, and the Auth email limit was six messages per hour. The received message used the allowlisted production site and its `/auth/confirm` route with an email token hash. This request produced no server-side delivery error.
+
+The signup status names the confirmation email so recipients can locate it in Spam. Server logs classify Auth email failures, request and email throttling, disabled providers and hook timeouts using the operation, a fixed reason and HTTP status. The browser continues to receive identical feedback for address-specific failures and accepted requests. The Gmail classification of a message is determined by Gmail. SMTP credential rotation would leave that classification unchanged and could interrupt valid delivery. No provider settings changed and no infrastructure was added.
+
 ## Frontend responsiveness qualification
 
 The local benchmark compares the exact `9e36871` frontend with the optimized frontend using production-mode Next.js profiling builds in Edge at 1366 and 390 px. Both use the same loopback Auth, library, document, conversation, signing and PDF fixtures. The browser records frame timestamps for feedback and content visibility, Event Timing for interaction latency, the navigation and paint entries, and React commit data. It records route, Auth and API request counts separately. The synthetic network delays are fixed across builds. A public production readiness check took 1,249 ms on the first observed call and a 970 ms median on the next four calls. Provider suspension was unconfirmed.

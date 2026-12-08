@@ -107,7 +107,7 @@ export default async function SignupPage({
 
               {message === 'requested' && (
                 <div role="status" className="rounded-lg bg-blue-50 dark:bg-blue-950/50 p-3 text-sm text-blue-800 dark:text-blue-200">
-                  If verification is available for this address, a link may arrive by email. If no link arrives, check your address and spam folder, then{' '}
+                  If verification is available for this address, look for “Confirm your email address” from DocuMind AI. Check Spam if it is missing from your inbox, then{' '}
                   <Link href="/verify-email" className="underline">request a new verification link</Link>.
                 </div>
               )}

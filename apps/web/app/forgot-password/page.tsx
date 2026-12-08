@@ -39,7 +39,8 @@ export default async function ForgotPasswordPage({
             {error === 'invalid' && <p role="alert">Enter a valid email address and try again.</p>}
             {error === 'rate-limit' && <p role="alert">Too many attempts. Wait a few minutes, then try again.</p>}
             {error === 'unavailable' && <p role="alert">Password recovery is currently unavailable. Try again later.</p>}
-            <form action={forgotPassword} className="flex flex-col gap-5">
+            <AuthChallenge action={forgotPassword} siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+              loadingText="Sending link..." submitText="Send Reset Link" className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="email"
@@ -63,10 +64,7 @@ export default async function ForgotPasswordPage({
                 </div>
               )}
 
-              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Sending link...">
-                Send Reset Link
-              </AuthChallenge>
-            </form>
+            </AuthChallenge>
           </div>
         </div>
       </main>

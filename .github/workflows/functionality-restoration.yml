@@ -2,7 +2,7 @@ name: Secure functionality restoration qualification
 
 on:
   push:
-    branches: [feature/secure-functionality-restoration, feature/public-release-qualification, fix/p0-functional-recovery, fix/workspace-consent-layout]
+    branches: [feature/secure-functionality-restoration, feature/public-release-qualification, fix/p0-functional-recovery, fix/production-turnstile, fix/workspace-consent-layout]
 
 permissions:
   contents: read

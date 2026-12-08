@@ -63,35 +63,34 @@ def test_disabled_worker_does_not_advertise_or_claim(monkeypatch):
     claim.assert_not_called()
 
 
-def test_five_account_beta_requires_allowlist_live_worker_and_current_authorization(monkeypatch):
-    users = {uuid4() for _ in range(5)}
-    member = str(next(iter(users)))
+def test_bge_admission_requires_live_worker_and_chat_requires_current_authorization(monkeypatch):
+    member = str(uuid4())
     outsider = str(uuid4())
     monkeypatch.setattr(settings, "embedding_provider", "bge")
-    monkeypatch.setattr(settings, "bge_canary_users", users)
     monkeypatch.setattr(settings, "bge_allow_uploads", True)
     monkeypatch.setattr(settings, "bge_allow_chat", True)
     monkeypatch.setattr(settings, "quota_enabled", True)
     monkeypatch.setattr(settings, "ingestion_execution_mode", "dedicated_worker")
     monkeypatch.setattr(settings, "groq_document_scope", "authorized_documents")
-    worker = Mock(side_effect=[False, True])
-    monkeypatch.setattr(document_service.job_repository, "worker_available", worker)
+    admission = Mock(side_effect=[False, False, True])
+    monkeypatch.setattr(document_service.job_repository, "bge_admission_available", admission)
+    monkeypatch.setattr(document_service.job_repository, "bge_member", lambda user_id: user_id == member)
     monkeypatch.setattr(chat, "groq_budget_ready", lambda: True)
     monkeypatch.setattr(inference_authorization, "authorization_state", Mock(return_value=(False, True)))
 
     assert not document_service.ingestion_available(outsider)
-    worker.assert_not_called()
+    admission.assert_called_once_with(outsider, enroll=False)
     assert not document_service.ingestion_available(member)
-    assert document_service.ingestion_available(member)
+    assert document_service.ingestion_available(member, enroll=True)
+    admission.assert_called_with(member, enroll=True)
     with pytest.raises(chat.HTTPException) as error:
         chat.require_model_pipeline(member, generation=True)
     assert error.value.status_code == 403
     inference_authorization.authorization_state.return_value = (True, True)
     chat.require_model_pipeline(member, generation=True)
-    for invalid_scope in (set(), users | {uuid4()}):
-        monkeypatch.setattr(settings, "bge_canary_users", invalid_scope)
-        assert not document_service.ingestion_available(member)
-        assert not inference_authorization.permits_inference(member)
+    assert not inference_authorization.permits_inference(outsider)
+    monkeypatch.setattr(settings, "groq_document_scope", "synthetic_canary")
+    assert not inference_authorization.permits_inference(member)
 
 
 def test_inference_permission_write_uses_authenticated_actor_and_accepts_revocation(monkeypatch):

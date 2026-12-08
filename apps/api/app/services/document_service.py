@@ -49,17 +49,24 @@ def sanitize_filename(filename: str) -> str:
     return filename
 
 
-def ingestion_available(user_id: str | None = None) -> bool:
+def ingestion_available(user_id: str | None = None, *, enroll: bool = False) -> bool:
     enabled = settings.allow_legacy_model_pipeline
     if settings.embedding_provider == "bge":
-        enabled = settings.bge_allow_uploads and settings.bge_beta_includes(user_id)
+        enabled = settings.bge_allow_uploads and bool(user_id)
     if not enabled or settings.ingestion_execution_mode != "dedicated_worker" or not settings.quota_enabled:
         return False
     try:
+        if settings.embedding_provider == "bge" and user_id:
+            return job_repository.bge_admission_available(user_id, enroll=enroll)
         return job_repository.worker_available()
     except Exception:
         logger.warning("ingestion.worker_availability_unconfirmed")
         return False
+
+
+def _reserve_bge_seat(user_id: str) -> None:
+    if settings.embedding_provider == "bge" and not ingestion_available(user_id, enroll=True):
+        raise HTTPException(503, "Document ingestion is temporarily unavailable.")
 
 
 def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse:
@@ -86,6 +93,7 @@ def get_upload_url(user_id: str, request: SignedUrlRequest) -> SignedUrlResponse
             detail=f"MIME type '{request.file_type}' does not match extension '{extension}'. Expected '{ALLOWED_MIME_TYPES[extension]}'."
         )
 
+    _reserve_bge_seat(user_id)
     document_id = uuid.uuid4()
     sanitized_filename = sanitize_filename(request.filename)
 
@@ -231,6 +239,7 @@ def register_document(user_id: str, request: DocumentRegisterRequest) -> Documen
         if version is None:
             raise HTTPException(503, "Could not verify the stored file version. Retry registration.")
 
+    _reserve_bge_seat(user_id)
     try:
         result = job_repository.enqueue(request.document_id, user_id, path, request.title, version)
     except Exception as exc:
@@ -239,6 +248,10 @@ def register_document(user_id: str, request: DocumentRegisterRequest) -> Documen
 
 
 def control_ingestion(user_id: str, document_id: uuid.UUID, action: str) -> DocumentRegisterResponse:
+    if action == "retry" and settings.embedding_provider == "bge":
+        if not document_repository.get_document_by_id(document_id, user_id):
+            raise HTTPException(404, "Document not found.")
+        _reserve_bge_seat(user_id)
     try:
         result = job_repository.control(document_id, user_id, action)
     except Exception as exc:

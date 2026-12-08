@@ -43,7 +43,8 @@ export default async function SignupPage({
           </div>
 
           <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800/60 bg-white/50 dark:bg-zinc-900/50 p-6 sm:p-8 backdrop-blur-sm shadow-xl shadow-zinc-200/20 dark:shadow-black/40">
-            <form action={signup} className="flex flex-col gap-5">
+            <AuthChallenge action={signup} siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY}
+              loadingText="Signing up..." submitText="Sign Up" className="flex flex-col gap-5">
               <div className="flex flex-col gap-2">
                 <label
                   htmlFor="fullName"
@@ -106,15 +107,12 @@ export default async function SignupPage({
 
               {message === 'requested' && (
                 <div role="status" className="rounded-lg bg-blue-50 dark:bg-blue-950/50 p-3 text-sm text-blue-800 dark:text-blue-200">
-                  If verification is available for this address, a link may arrive by email. If no link arrives, check your address and spam folder, then{' '}
+                  If verification is available for this address, look for “Confirm your email address” from DocuMind AI. Check Spam if it is missing from your inbox, then{' '}
                   <Link href="/verify-email" className="underline">request a new verification link</Link>.
                 </div>
               )}
 
-              <AuthChallenge siteKey={process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY} loadingText="Signing up...">
-                Sign Up
-              </AuthChallenge>
-            </form>
+            </AuthChallenge>
 
             <div className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
               Already have an account?{' '}

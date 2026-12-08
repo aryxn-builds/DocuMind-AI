@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from app.core.backend_io import backend_client
 from app.core.config import settings
+from app.repositories import job_repository
 
 POLICY_VERSION = "groq-document-inference-v1"
 POLICY_NOTICE = (
@@ -18,7 +19,8 @@ TABLE = "external_inference_authorizations"
 
 def eligible(user_id: str) -> bool:
     return (settings.embedding_provider == "bge" and settings.bge_allow_chat
-            and settings.groq_document_scope != "disabled" and settings.bge_beta_includes(user_id))
+            and settings.quota_enabled and settings.groq_document_scope == "authorized_documents"
+            and job_repository.bge_member(user_id))
 
 
 def authorization_state(user_id: str) -> tuple[bool, bool]:

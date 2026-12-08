@@ -17,8 +17,12 @@ def _rpc(name: str, **params: Any) -> Any:
     return _client().rpc(f"ingestion_{name}", params).execute().data
 
 
-def _canary_users() -> list[str]:
-    return sorted(map(str, settings.bge_canary_users)) if settings.embedding_provider == "bge" else []
+def bge_admission_available(user_id: str, *, enroll: bool) -> bool:
+    return _rpc("bge_admission", p_user=user_id, p_enroll=enroll) is True
+
+
+def bge_member(user_id: str) -> bool:
+    return _rpc("bge_member", p_user=user_id) is True
 
 
 def enqueue(
@@ -47,12 +51,7 @@ def control(document_id: UUID, user_id: str, action: str) -> dict:
 
 def claim() -> dict | None:
     params = dict(p_lease_seconds=settings.ingestion_lease_seconds, p_user_limit=settings.ingestion_user_concurrency)
-    if canaries := _canary_users():
-        return _rpc("claim_canary", **params, p_canary_users=canaries)
-    job = _rpc("claim", **params)
-    if job is None and settings.embedding_provider == "bge":
-        return _rpc("claim_bge_migration", **params)
-    return job
+    return _rpc("claim_admitted_bge" if settings.embedding_provider == "bge" else "claim", **params)
 
 
 def heartbeat(job: dict) -> bool:
@@ -101,8 +100,6 @@ def finish(
 
 
 def claim_cleanup() -> dict | None:
-    if canaries := _canary_users():
-        return _rpc("claim_cleanup_canary", p_canary_users=canaries)
     return _rpc("claim_cleanup")
 
 
@@ -136,14 +133,12 @@ def get_job_by_document(document_id: UUID, user_id: str) -> dict | None:
 
 def advertise_worker() -> None:
     if settings.embedding_provider == "bge":
-        _rpc("advertise_bge_worker", p_canary_users=_canary_users())
+        _rpc("advertise_admitted_bge_worker")
     else:
         _rpc("advertise_worker")
 
 
 def worker_available() -> bool:
-    if settings.embedding_provider == "bge":
-        return _rpc("bge_worker_available", p_canary_users=_canary_users()) is True
     return _rpc("worker_available") is True
 
 

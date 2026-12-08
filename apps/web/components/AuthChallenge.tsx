@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { SubmitButton } from './SubmitButton'
 
 type Turnstile = {
@@ -12,7 +12,8 @@ type Turnstile = {
     'refresh-timeout': 'manual'
     'response-field': false
     callback: (token: string) => void
-    'error-callback': (code: string) => boolean
+    'error-callback': (code: string | number) => boolean
+    'before-interactive-callback': () => void
     'expired-callback': () => void
     'timeout-callback': () => void
     'unsupported-callback': () => void
@@ -75,31 +76,38 @@ function describeError(code: string): ChallengeFailure {
 }
 
 export function AuthChallenge({
+  action,
   siteKey,
   loadingText,
+  submitText,
+  className,
   children,
 }: {
+  action: (formData: FormData) => Promise<'captcha' | void>
   siteKey?: string
   loadingText: string
+  submitText: string
+  className: string
   children: ReactNode
 }) {
   const container = useRef<HTMLDivElement>(null)
-  const response = useRef<HTMLInputElement>(null)
+  const token = useRef<{ value: string; expiresAt: number } | null>(null)
+  const submitting = useRef(false)
   const failures = useRef(0)
   const [attempt, setAttempt] = useState(0)
   const [ready, setReady] = useState(false)
+  const [pending, setPending] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [failure, setFailure] = useState<ChallengeFailure>()
+  const [submitError, setSubmitError] = useState<string>()
 
   useEffect(() => {
     const mount = container.current
-    const field = response.current
-    const form = field?.form
-    if (!siteKey || !mount || !field || !form) return
+    if (!siteKey || !mount) return
 
     let active = true
     let usable = true
-    let expiresAt = 0
+    let issued = false
     let expiry: number | undefined
     let challengeTimer: number | undefined
     let retryTimer: number | undefined
@@ -113,14 +121,14 @@ export function AuthChallenge({
 
     const invalidate = () => {
       usable = false
-      field.value = ''
+      token.current = null
       setReady(false)
       window.clearTimeout(expiry)
       window.clearTimeout(challengeTimer)
     }
 
     const fail = (problem: ChallengeFailure) => {
-      if (!active || !usable) return
+      if (!active || !usable || (issued && !token.current)) return
       invalidate()
       setFailure(problem)
       const delay = problem.retryable ? retryDelays[failures.current] : undefined
@@ -133,24 +141,6 @@ export function AuthChallenge({
 
     const expire = () => fail({ message: 'Verification expired.', retryable: true })
 
-    const guardSubmit = (event: SubmitEvent) => {
-      if (!usable || !field.value || Date.now() >= expiresAt) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        if (field.value) expire()
-        return
-      }
-      usable = false
-      setReady(false)
-      window.clearTimeout(expiry)
-      // Let the current form submission serialize the token before clearing it.
-      retryTimer = window.setTimeout(() => {
-        field.value = ''
-        restart()
-      }, 0)
-    }
-
-    form.addEventListener('submit', guardSubmit)
     void loadTurnstile().then((turnstile) => {
       if (!active) return
       provider = turnstile
@@ -164,20 +154,21 @@ export function AuthChallenge({
         'refresh-expired': 'manual',
         'refresh-timeout': 'manual',
         'response-field': false,
-        callback: (token) => {
-          if (!active || !usable || field.value || !token || token.length > 2048) return
+        callback: (value) => {
+          if (!active || !usable || issued || !value || value.length > 2048) return
           window.clearTimeout(challengeTimer)
-          field.value = token
-          expiresAt = Date.now() + tokenLifetime
+          issued = true
+          token.current = { value, expiresAt: Date.now() + tokenLifetime }
           failures.current = 0
           setFailure(undefined)
           setReady(true)
           expiry = window.setTimeout(expire, tokenLifetime)
         },
         'error-callback': (code) => {
-          fail(describeError(code))
+          fail(describeError(String(code)))
           return true
         },
+        'before-interactive-callback': () => window.clearTimeout(challengeTimer),
         'expired-callback': expire,
         'timeout-callback': () => fail({ message: 'Verification timed out.', retryable: true }),
         'unsupported-callback': () => fail({ message: 'Use a current browser to complete verification.', retryable: false }),
@@ -186,19 +177,52 @@ export function AuthChallenge({
 
     return () => {
       active = false
-      field.value = ''
+      token.current = null
       window.clearTimeout(expiry)
       window.clearTimeout(challengeTimer)
       window.clearTimeout(retryTimer)
-      form.removeEventListener('submit', guardSubmit)
       if (provider && widget !== undefined) provider.remove(widget)
     }
   }, [siteKey, attempt])
 
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const challenge = token.current
+    if (!challenge || submitting.current) return
+
+    token.current = null
+    setReady(false)
+    if (Date.now() >= challenge.expiresAt) {
+      setAttempt((value) => value + 1)
+      return
+    }
+
+    const form = event.currentTarget
+    submitting.current = true
+    setPending(true)
+    setSubmitError(undefined)
+    try {
+      const formData = new FormData(form)
+      formData.set('cf-turnstile-response', challenge.value)
+      if (await action(formData) === 'captcha') {
+        setSubmitError('Verification was rejected. Complete the new challenge and try again.')
+      } else {
+        form.reset()
+      }
+    } catch {
+      setSubmitError('The request could not be completed. Complete the new challenge and try again.')
+    } finally {
+      submitting.current = false
+      setPending(false)
+      setAttempt((value) => value + 1)
+    }
+  }
+
   return (
-    <>
+    <form method="post" onSubmit={submit} className={className}>
+      {children}
       <div ref={container} />
-      <input ref={response} type="hidden" name="cf-turnstile-response" />
+      {submitError && <p role="alert" className="text-sm">{submitError}</p>}
       {!siteKey && <p role="alert">Verification is currently unavailable.</p>}
       {failure && (
         <div className="space-y-2 text-sm">
@@ -216,7 +240,9 @@ export function AuthChallenge({
           )}
         </div>
       )}
-      <SubmitButton loadingText={loadingText} disabled={!siteKey || !ready}>{children}</SubmitButton>
-    </>
+      <SubmitButton loadingText={loadingText} disabled={!siteKey || !ready || pending}>
+        {pending ? loadingText : submitText}
+      </SubmitButton>
+    </form>
   )
 }

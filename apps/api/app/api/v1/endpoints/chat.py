@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.security import get_current_user
-from app.repositories import citation_repository, conversation_repository, document_repository, message_repository
+from app.repositories import citation_repository, conversation_repository, document_repository, job_repository, message_repository
 from app.schemas.chat import (
     ConversationCreate,
     ConversationResponse,
@@ -30,14 +30,16 @@ router = APIRouter()
 def require_model_pipeline(user_id: str, *, generation: bool = False) -> None:
     allowed = settings.allow_legacy_model_pipeline
     if settings.embedding_provider == "bge":
-        allowed = settings.bge_allow_chat and settings.quota_enabled and settings.bge_beta_includes(user_id)
+        allowed = settings.bge_allow_chat and settings.quota_enabled
         if generation:
-            scope = settings.groq_document_scope
-            allowed = allowed and groq_budget_ready() and (
-                scope == "authorized_documents" or (scope == "synthetic_canary" and bool(settings.bge_canary_users))
-            )
+            allowed = allowed and groq_budget_ready() and settings.groq_document_scope == "authorized_documents"
+        if allowed:
+            try:
+                allowed = job_repository.bge_member(user_id)
+            except Exception:
+                raise HTTPException(503, "Document access is temporarily unavailable.") from None
     if not allowed:
-        raise HTTPException(503, "Private document search and chat are unavailable during the public demo.")
+        raise HTTPException(503, "Document search and chat are temporarily unavailable.")
     if generation and settings.embedding_provider == "bge":
         try:
             authorized = permits_inference(user_id)

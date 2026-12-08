@@ -57,7 +57,9 @@ export async function signup(formData: FormData) {
   })
   // Public registration requires an independently verified address.
   if (!error && data.session) await supabase.auth.signOut({ scope: 'local' })
-  redirect('/signup?' + emailAuthFeedback('signup', error))
+  const feedback = emailAuthFeedback('signup', error)
+  if (feedback === 'error=captcha') return 'captcha' as const
+  redirect('/signup?' + feedback)
 }
 
 export async function resendVerification(formData: FormData) {

@@ -1,5 +1,7 @@
 'use client'
 
+import { readWithRecovery } from '@/lib/read-with-recovery'
+
 import { useState, useEffect } from 'react'
 import { Loader2, AlertCircle } from 'lucide-react'
 
@@ -25,11 +27,11 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
     
     const fetchUrl = async () => {
       try {
-        const res = await fetch(`${API_URL}/api/v1/documents/${documentId}/download-url`, {
+        const res = await readWithRecovery(`${API_URL}/api/v1/documents/${documentId}/download-url`, {
           headers: {
             'Authorization': `Bearer ${accessToken}`
           },
-          signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(20_000)]),
+          signal: abortController.signal,
           cache: 'no-store',
         })
         if (!res.ok) throw new Error('Document unavailable')

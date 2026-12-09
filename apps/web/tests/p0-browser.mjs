@@ -27,6 +27,7 @@ let recovered = false;
 let challengeFailures = 0;
 const mail = new Map();
 const inferenceGrants = new Map();
+const transientReads = new Map();
 const usedChallenges = new Set();
 const signupAttempts = [];
 let rejectFirstSignup;
@@ -119,6 +120,8 @@ async function handler(req, res) {
   if (parts[0] === 'fixture-upload') return reply(body.length && docs.has(parts[1]) ? 200 : 404, {});
   if (parts[0] === 'fixture-pdf') return reply(200, pdf, 'application/pdf');
   if (!user) return reply(401, { detail: 'Authentication required' });
+  const failedReads = transientReads.get(user.id);
+  if (req.method === 'GET' && failedReads?.delete(url.pathname)) return reply(503, { detail: 'Synthetic transient failure' });
 
   if (url.pathname === '/api/v1/me/inference-authorization') {
     if (req.method === 'POST') {
@@ -366,6 +369,11 @@ async function run() {
     assert.equal(listRequests, expectedLists, 'Polling stops after ready');
     evidence.push('upload-register-refresh-failure-retry-ready-terminal-polling');
     inferenceGrants.set(doc.user_id, false);
+    transientReads.set(doc.user_id, new Set([
+      '/api/v1/documents/' + doc.id,
+      '/api/v1/documents/' + doc.id + '/download-url',
+      '/api/v1/me/inference-authorization',
+    ]));
     await owner.getByRole('link', { name: 'Ask AI' }).click();
     const consent = owner.getByRole('region', { name: 'AI chat permission' });
     const enable = owner.getByRole('button', { name: 'Enable AI chat' });
@@ -385,6 +393,7 @@ async function run() {
     if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
     await owner.locator('object[type="application/pdf"]').waitFor();
     if (width < 1024) await owner.getByRole('button', { name: 'Back to chat' }).click();
+    assert.equal(transientReads.get(doc.user_id).size, 0, 'All first-load transient failures recovered without navigation');
     await owner.getByRole('combobox', { name: 'Answer depth' }).selectOption('high');
     assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 

@@ -1,5 +1,7 @@
 'use client'
 
+import { readWithRecovery } from '@/lib/read-with-recovery'
+
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -99,14 +101,15 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
     const controller = new AbortController()
     async function loadMetadata() {
       try {
-        const response = await fetch(`${api}/api/v1/documents/${documentId}`, {
+        const response = await readWithRecovery(`${api}/api/v1/documents/${documentId}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]),
+          signal: controller.signal,
           cache: 'no-store',
         })
         if (!response.ok) throw new Error('Document metadata unavailable')
         const data = await response.json()
         if (!controller.signal.aborted) {
+          setMetadataError(false)
           setMetadata({ ready: data.status === 'ready',
             pageCount: data.file_type === 'application/pdf' ? physicalPage(data.page_count) : null })
         }

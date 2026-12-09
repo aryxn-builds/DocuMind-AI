@@ -1,5 +1,7 @@
 'use client'
 
+import { readWithRecovery } from '@/lib/read-with-recovery'
+
 import { useEffect, useState } from 'react'
 import { MessageSquare, Plus, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import type { Conversation } from './DocumentWorkspaceClient'
@@ -33,9 +35,9 @@ export function ChatHistorySidebar({
     if (!accessToken) return
     const controller = new AbortController()
     const { signal } = controller
-    fetch(`${API_URL}/api/v1/conversations`, {
+    readWithRecovery(`${API_URL}/api/v1/conversations`, {
       headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      signal,
       cache: 'no-store',
     }).then(async res => {
       if (!res.ok) throw new Error('Chat history unavailable')

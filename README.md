@@ -81,16 +81,16 @@ Business routes below use `/api/v1` and require a bearer token. Root liveness an
 | Warm embedding / local vector search | Median 10.31 / 5.04 ms, 56 queries |
 | Document processing | 20/20 PDFs indexed and verified. Median parse / chunk / encode / write 10.41 / 0.12 / 530.25 / 5.29 ms. Separate DOCX component smoke passed. |
 | Browser lab | Median dashboard-to-enabled-composer 405 ms at 1,366 px and 449 ms at 390 px, eight cycles each |
-| Regression suites | API defaults 173 passed, 6 failed. CI compatibility 179 passed. Citation navigation 3 passed. Browser fixture 17 checkpoints passed. Isolated SQL 4 passed, 2 failed. |
+| Regression suites | API defaults 179 passed. Isolated SQL 6 passed. Baseline browser fixture 17 checkpoints and citation navigation 3 passed. |
 | Answer quality and service performance | 0 hosted answers graded. Hosted TTFT, answer faithfulness, abstention, upload-to-Ready and uptime unmeasured. |
 
 ![Page precision and recall, and latency distributions for local query encoding and vector search](docs/evidence/final-evaluation.png)
 
-The detailed tables include latency distributions, API concurrency, SQL, memory, cold encoder startup, browser timings, category splits and individual failures. The migration-only SQL rehearsal exposed a missing restoration policy prerequisite. Earlier Gemini and document-hit benchmarks have different contracts. [Detailed results](docs/BENCHMARK_REPORT.md) · [Per-query evidence](apps/api/benchmarks/results/final_local.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
+The detailed tables include latency distributions, API concurrency, SQL, memory, cold encoder startup, browser timings, category splits and individual failures. The follow-up verified the API-only document and Storage write boundary from committed migrations in isolated PostgreSQL/WASM. Earlier Gemini and document-hit benchmarks have different contracts. [Detailed results](docs/BENCHMARK_REPORT.md) · [Per-query evidence](apps/api/benchmarks/results/final_local.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
 
 ## Local setup
 
-Use an isolated Supabase development project or local stack with Auth, private Storage and reviewed migrations from `supabase/migrations`. The repository Compose file supplies Qdrant. The release also has deployment-specific write policies. Review the restoration prerequisites before enabling external accounts. [Release notes](docs/PUBLIC_RELEASE_REPORT.md) · [Write-boundary SQL](docs/evidence/restoration-write-boundary.sql)
+Use an isolated Supabase development project or local stack with Auth, private Storage and reviewed migrations from `supabase/migrations`. The repository Compose file supplies Qdrant. The committed migrations include the API write boundary. Use the API for document mutations and signed uploads. [Release notes](docs/PUBLIC_RELEASE_REPORT.md) · [Write-boundary migration](supabase/migrations/20261209190000_enforce_api_write_boundary.sql)
 
 ```sh
 git clone https://github.com/aryxn-builds/DocuMind-AI.git

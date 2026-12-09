@@ -47,7 +47,7 @@ async function run() {
         await db.exec('rollback');
       }
     }
-    fs.writeFileSync('docs/evidence/final-sql.json', JSON.stringify({ tests, profileLookupMs: latency }, null, 2));
+    fs.writeFileSync(process.argv[2] ?? 'docs/evidence/final-sql.json', JSON.stringify({ tests, profileLookupMs: latency }, null, 2));
     if (tests.some(test => test.status === 'failed')) process.exitCode = 1;
   } finally {
     await db.close();

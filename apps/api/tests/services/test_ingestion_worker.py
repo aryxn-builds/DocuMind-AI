@@ -13,9 +13,12 @@ from app.ai.processing_orchestrator import InvalidDocument
 def dedicated_test_worker(monkeypatch):
     monkeypatch.setattr(worker.settings, "ingestion_execution_mode", "dedicated_worker")
     monkeypatch.setattr(worker.settings, "quota_enabled", True)
-    monkeypatch.setattr(worker.settings, "gemini_api_key", "fixture-only")
-    monkeypatch.setattr(worker.settings, "provider_free_budgets", {"gemini/gemini-embedding-2": {"fixture": 1}})
+    monkeypatch.setattr(worker.settings, "embedding_provider", "bge")
     monkeypatch.setattr(worker, "QdrantService", Mock(return_value=Mock()))
+
+
+def _verified_encoder_fixture():
+    pass
 
 
 def _crash_fixture(_job):
@@ -56,9 +59,10 @@ def test_shutdown_ends_claiming_and_releases_running_child(monkeypatch):
     child.is_alive.side_effect = lambda: running
     child.start.side_effect = stop.set
     child.terminate.side_effect = terminate
-    monkeypatch.setattr(
-        worker.multiprocessing, "get_context", lambda _: Mock(Process=Mock(return_value=child))
-    )
+    verifier = Mock(exitcode=0)
+    verifier.is_alive.return_value = False
+    context = Mock(Process=Mock(side_effect=[verifier, child]))
+    monkeypatch.setattr(worker.multiprocessing, "get_context", lambda _: context)
     monkeypatch.setattr(
         worker,
         "job_repository",
@@ -83,6 +87,7 @@ def test_unexpected_child_exit_is_recorded_for_retry(monkeypatch):
 
     repo = SimpleNamespace(claim=claim, finish=Mock(side_effect=finish), advertise_worker=Mock(), claim_cleanup=Mock(return_value=None))
     monkeypatch.setattr(worker, "job_repository", repo)
+    monkeypatch.setattr(worker, "_verify_local_encoder", _verified_encoder_fixture)
     monkeypatch.setattr(worker, "execute_job", _crash_fixture)
     monkeypatch.setattr(worker.settings, "concurrent_processing_limit", 1)
     worker.run_worker(stop)

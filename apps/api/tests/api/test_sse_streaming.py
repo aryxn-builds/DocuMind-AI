@@ -210,7 +210,7 @@ def _override_user(user_id: str = TEST_USER):
 @patch("app.api.v1.endpoints.chat.conversation_repository")
 @patch("app.api.v1.endpoints.chat.rag_service")
 @patch("app.api.v1.endpoints.chat.document_repository")
-def test_stream_response_headers(mock_docs, mock_rag, mock_convo_repo):
+def test_stream_response_headers(mock_docs, mock_rag, mock_convo_repo, admitted_bge_chat):
     mock_docs.get_document_by_id.return_value = {"status": "ready"}
     _override_user()
     convo_id = str(uuid.uuid4())
@@ -248,7 +248,7 @@ def test_stream_response_headers(mock_docs, mock_rag, mock_convo_repo):
 @patch("app.api.v1.endpoints.chat.conversation_repository")
 @patch("app.api.v1.endpoints.chat.rag_service")
 @patch("app.api.v1.endpoints.chat.document_repository")
-def test_stream_body_is_correct_sse_format(mock_docs, mock_rag, mock_convo_repo):
+def test_stream_body_is_correct_sse_format(mock_docs, mock_rag, mock_convo_repo, admitted_bge_chat):
     mock_docs.get_document_by_id.return_value = {"status": "ready"}
     _override_user()
     convo_id = str(uuid.uuid4())

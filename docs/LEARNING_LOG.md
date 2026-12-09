@@ -14,7 +14,7 @@
 - Measured 10.31 ms median query embedding and 5.04 ms median filtered vector search over 56 local queries using a checksum-pinned BGE CPU encoder and in-memory Qdrant.
 - Qualified 20/20 synthetic PDF indexes using generation verification and exercised a DOCX parse-to-index-to-delete cycle that left zero residual vectors.
 - Profiled 16 scripted desktop and mobile browser cycles, measuring median cached conversation-switch times of 20.1 and 23.3 ms with fixture services.
-- Ran 179 FastAPI regression cases under two configurations, identifying six default-gate incompatibilities and verifying all 179 under the repository CI compatibility profile.
+- Updated six stale FastAPI test assumptions for BGE admission and worker startup, then verified all 179 API cases under release defaults with synthetic dependencies.
 
 The [metrics table and failure analysis](BENCHMARK_REPORT.md) and [per-query records](../apps/api/benchmarks/results/final_local.json) support these bullets. All measurements above are local.
 
@@ -26,7 +26,7 @@ The [metrics table and failure analysis](BENCHMARK_REPORT.md) and [per-query rec
 
 **How do citations survive refresh and index changes?** The application ties the conversation to an authorized document. Vector hits point back to canonical chunks with page evidence. The service validates labels and persists the answer and citations before emitting answer content. The browser resolves a physical PDF page against the active document. This design adds time before the first readable answer. Verifying a label's provenance leaves factual entailment as a separate evaluation question.
 
-**How is tenant isolation tested?** The API tests cover owner mismatch, unbound/foreign conversations and generation visibility. A two-account browser fixture also checks that foreign content stays hidden. SQL tests exercise reservations and publication directly. The clean-install restoration test failed on direct Storage deletion. Verifying deployed restrictive policies requires a separately scoped integration environment.
+**How is tenant isolation tested?** The API tests cover owner mismatch, unbound/foreign conversations and generation visibility. A two-account browser fixture also checks that foreign content stays hidden. SQL tests exercise reservations and publication directly. The baseline exposed a missing restriction on direct Storage writes. After adding the API boundary to the committed migration sequence, all six isolated SQL suites passed, including owner reads, write denials and service-role writes. Hosted policy state remains unverified.
 
 **Why do Hit@3 and Recall@3 differ?** The multi-page calculation needs two pages, and the pharmacokinetics fixture repeats its answer across 22 pages. Any single relevant page earns a hit. Recall counts the fraction of relevant pages returned. Production routes, context selection and answer generation introduce additional failure modes after page retrieval.
 
@@ -34,4 +34,4 @@ The [metrics table and failure analysis](BENCHMARK_REPORT.md) and [per-query rec
 
 ## Handoff and rollback
 
-The evaluation entry point now rebuilds a disposable local index from the committed corpus. The application, migration and deployment trees remain at the supplied release. Revert the documentation and evaluation commit to undo the handoff. No production rollback is required.
+The evaluation entry point now rebuilds a disposable local index from the committed corpus. The application runtime remains at the supplied release. The forward migration adds restrictive policies alongside any existing release policies. Reverting the Git change stops future installs from applying it. On a disposable database, remove only the new documind_api_boundary policies to reverse it. A production policy change requires independent approval and verification.

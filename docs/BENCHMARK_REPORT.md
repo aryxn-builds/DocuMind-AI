@@ -62,6 +62,17 @@ The workflow test also asserted that enabling AI moved the composer by at most o
 
 ## Regression outcomes
 
+### Final handoff rerun
+
+| Suite | Passed | Failed | Skipped | Blocked |
+|---|---:|---:|---:|---:|
+| API pytest, release defaults and fixture dependencies | 179 | 0 | 0 | 0 |
+| PGlite 0.6.1, committed migrations and six SQL suites | 6 | 0 | 0 | 0 |
+
+Three SSE and conversation tests now model an admitted BGE user. The admission test uses the current BGE worker-and-seat predicate. Two worker tests exercise BGE startup and child recovery with a synthetic encoder check. Existing tests still assert default denial. The collection test now seeds its own accounts and expects PostgreSQL SQLSTATE 42501. The new migration ports the API write restrictions into the clean-install sequence. The restoration test exercises direct Storage write denial, owner read access, service-role Storage writes and verified citation persistence. PGlite supplies fixture Auth and Storage schemas. Signed HTTP upload and hosted policy state were outside this rerun. The migration was exercised only on the disposable SQL instance. [API evidence](evidence/handoff-api.json) ? [SQL evidence](evidence/handoff-sql.json)
+
+### Original evaluation baseline
+
 The units differ by row. Browser workflow counts are named checkpoints emitted by the harness. SQL counts are files. The same 179 pytest cases ran twice.
 
 | Executed suite | Passed | Failed | Skipped | Blocked |

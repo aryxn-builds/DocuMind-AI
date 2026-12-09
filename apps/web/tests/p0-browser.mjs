@@ -475,6 +475,15 @@ async function run() {
     assert.equal(await other.getByText(doc.original_filename, { exact: true }).count(), 0);
     assert.equal(await other.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).count(), 0);
     evidence.push('foreign-document-and-conversation-not-rendered');
+    const wordId = randomUUID();
+    docs.set(wordId, { ...doc, id: wordId, original_filename: 'Synthetic browser.docx',
+      file_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    await owner.goto(web + '/dashboard/documents/' + wordId);
+    if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
+    await owner.getByRole('link', { name: 'Download original document' }).waitFor();
+    assert.equal(await owner.locator('object').count(), 0, 'DOCX must not be embedded as a PDF');
+    evidence.push('DOCX workspace opens without an automatic download at ' + width + 'px');
+    docs.delete(wordId);
     await owner.goto(web + '/dashboard');
     owner.once('dialog', dialog => dialog.accept());
     await owner.getByTitle('Delete document').click();

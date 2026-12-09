@@ -8,10 +8,11 @@ import { Loader2, AlertCircle } from 'lucide-react'
 interface DocumentViewerProps {
   documentId: string
   accessToken: string
+  fileType?: string
   navigation?: { page: number; revision: number }
 }
 
-export function DocumentViewer({ documentId, accessToken, navigation }: DocumentViewerProps) {
+export function DocumentViewer({ documentId, accessToken, fileType, navigation }: DocumentViewerProps) {
   const [preview, setPreview] = useState<
     { documentId: string; accessToken: string; url: string | null } | null
   >(null)
@@ -50,7 +51,7 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
     return () => abortController.abort()
   }, [documentId, accessToken, API_URL, attempt])
 
-  if (!currentPreview) {
+  if (!currentPreview || (currentPreview.url && !fileType)) {
     return (
       <div role="status" className="absolute inset-0 flex items-center justify-center p-8 bg-zinc-50/50 dark:bg-zinc-950/50">
         <div className="flex flex-col items-center gap-3">
@@ -75,6 +76,16 @@ export function DocumentViewer({ documentId, accessToken, navigation }: Document
             setAttempt(value => value + 1)
           }}>Retry preview</button>
         </div>
+      </div>
+    )
+  }
+
+  if (fileType !== 'application/pdf') {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center p-8">
+        <a href={currentPreview.url} download className="text-sm underline">
+          Download original document
+        </a>
       </div>
     )
   }

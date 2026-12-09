@@ -88,7 +88,7 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
   const [activeConversationId, setActiveConversationId] = useState(() => new URLSearchParams(window.location.search).get('conversation'))
   const [sidebarRefreshTrigger, setSidebarRefreshTrigger] = useState(0)
   const [authorizationRevision, setAuthorizationRevision] = useState(0)
-  const [metadata, setMetadata] = useState<{ pageCount: number | null; ready: boolean }>()
+  const [metadata, setMetadata] = useState<{ pageCount: number | null; ready: boolean; fileType: string }>()
   const [navigation, setNavigation] = useState<{ page: number; revision: number }>()
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null)
   const [openedPanels, setOpenedPanels] = useState({ history: false, preview: false })
@@ -110,7 +110,7 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
         const data = await response.json()
         if (!controller.signal.aborted) {
           setMetadataError(false)
-          setMetadata({ ready: data.status === 'ready',
+          setMetadata({ ready: data.status === 'ready', fileType: data.file_type,
             pageCount: data.file_type === 'application/pdf' ? physicalPage(data.page_count) : null })
         }
       } catch {
@@ -194,7 +194,7 @@ function DocumentWorkspace({ documentId, accessToken }: { documentId: string; ac
         <div id="workspace-preview" className={`${mobilePanel === 'preview' ? 'absolute inset-x-0 top-14 bottom-0 z-20 flex' : 'hidden'} min-w-0 min-h-0 flex-1 flex-col border-r border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 lg:relative lg:inset-auto lg:z-auto lg:flex`}>
           <button type="button" className="self-end px-4 py-2 text-sm lg:hidden" onClick={() => setMobilePanel(null)}>Back to chat</button>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            {(desktop || openedPanels.preview) && <DocumentViewer documentId={documentId} accessToken={accessToken} navigation={navigation} />}
+            {(desktop || openedPanels.preview) && <DocumentViewer documentId={documentId} accessToken={accessToken} fileType={metadata?.fileType} navigation={navigation} />}
           </div>
         </div>
 

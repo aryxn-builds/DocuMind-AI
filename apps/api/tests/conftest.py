@@ -21,3 +21,18 @@ def _global_dependency_cleanup():
     app.dependency_overrides.clear()
     yield
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def admitted_bge_chat(monkeypatch):
+    from app.api.v1.endpoints import chat
+
+    monkeypatch.setattr(chat.settings, "embedding_provider", "bge")
+    monkeypatch.setattr(chat.settings, "bge_allow_chat", True)
+    monkeypatch.setattr(chat.settings, "quota_enabled", True)
+    monkeypatch.setattr(chat.settings, "groq_document_scope", "authorized_documents")
+    monkeypatch.setattr(chat, "groq_budget_ready", lambda: True)
+    monkeypatch.setattr(chat.job_repository, "bge_member", lambda _: True)
+    monkeypatch.setattr(chat, "permits_inference", lambda _: True)
+    monkeypatch.setattr(chat, "admit_request", lambda *_: None)
+    monkeypatch.setattr(chat, "acquire_stream", lambda _: None)

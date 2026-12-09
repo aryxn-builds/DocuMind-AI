@@ -127,7 +127,7 @@ def test_sidebar_and_history_hide_invalid_legacy_link_and_foreign_citations(surf
     assert api.get("/api/v1/conversations/" + v["bound"]).status_code == 404
 
 
-def test_stream_is_bound_before_generation(surface):
+def test_stream_is_bound_before_generation(surface, admitted_bge_chat):
     api, v = surface
     base = "/api/v1/conversations/"
     for convo, doc in ((v["historical"], None), (v["bound"], v["other"]), (v["unbound"], v["other"])):

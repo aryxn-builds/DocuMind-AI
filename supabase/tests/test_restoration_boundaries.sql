@@ -1,4 +1,4 @@
--- Requires the disposable restoration rehearsal database.
+-- Run on an isolated database with only the committed migrations.
 begin;
 do $$
 declare
@@ -46,14 +46,28 @@ begin
     perform set_config('request.jwt.claim.sub',owner_id::text,true);
 end $$;
 
+-- Exercise RLS even where a preceding migration tightened table grants.
+-- These fixture grants are rolled back with the test.
+grant update, delete on public.documents to authenticated;
+grant update on public.conversations to authenticated;
+
 set local role authenticated;
 do $$
 begin
     if not exists (select from storage.objects where bucket_id='documents') then
         raise exception 'Existing owner Storage reads stopped working';
     end if;
+    update storage.objects set name = auth.uid()||'/synthetic/renamed.pdf'
+    where bucket_id='documents';
+    if found then raise exception 'Direct owner Storage update bypassed the API'; end if;
     delete from storage.objects where bucket_id='documents';
     if found then raise exception 'Direct owner Storage delete bypassed the API'; end if;
+    update public.documents set title='Edited' where user_id=auth.uid();
+    if found then raise exception 'Direct document update bypassed the API'; end if;
+    delete from public.documents where user_id=auth.uid();
+    if found then raise exception 'Direct document delete bypassed the API'; end if;
+    update public.conversations set title='Edited' where user_id=auth.uid();
+    if found then raise exception 'Direct conversation update bypassed the API'; end if;
     begin
         insert into storage.objects(bucket_id,name)
         values ('documents',auth.uid()||'/synthetic/rejected.pdf');
@@ -61,6 +75,17 @@ begin
     exception when insufficient_privilege then
         null;
     end;
+end $$;
+reset role;
+
+set local role service_role;
+do $$
+declare
+    object_name text := auth.uid()||'/synthetic/service-write.pdf';
+begin
+    insert into storage.objects(bucket_id, name) values ('documents', object_name);
+    delete from storage.objects where bucket_id='documents' and name=object_name;
+    if not found then raise exception 'Service-role Storage delete stopped working'; end if;
 end $$;
 reset role;
 rollback;

@@ -1,1 +1,10 @@
-{"git": {"deploymentEnabled": {"feature/secure-functionality-restoration": false, "feature/public-release-qualification": false}}}
+{
+  "git": {
+    "deploymentEnabled": {
+      "feature/secure-functionality-restoration": false,
+      "feature/public-release-qualification": false,
+      "docs/final-evaluation": false
+    }
+  },
+  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Merge final DocuMind evaluation [skip vercel]' && git -C \"$(git rev-parse --show-toplevel)\" diff --quiet 6fdaddcd829498fb3aa8508e74e5d0b93e0bf604 HEAD -- . ':(exclude)README.md' ':(exclude)docs/**' ':(exclude)apps/api/benchmarks/**' ':(exclude)apps/api/tests/**' ':(exclude)supabase/migrations/20261209190000_enforce_api_write_boundary.sql' ':(exclude)supabase/tests/**' ':(exclude)vercel.json' ':(exclude)apps/web/vercel.json'"
+}

@@ -79,13 +79,18 @@ def test_legacy_flag_alone_cannot_enable_admission(owner, monkeypatch):
 
 def test_dedicated_mode_requires_quota_and_fresh_worker(monkeypatch):
     from app.repositories import job_repository
+    monkeypatch.setattr(settings, "embedding_provider", "bge")
+    monkeypatch.setattr(settings, "bge_allow_uploads", True)
     monkeypatch.setattr(settings, "ingestion_execution_mode", "dedicated_worker")
     available = Mock(return_value=False)
-    monkeypatch.setattr(job_repository, "worker_available", available)
+    monkeypatch.setattr(job_repository, "bge_admission_available", available)
     monkeypatch.setattr(settings, "quota_enabled", False)
-    assert not document_service.ingestion_available()
+    assert not document_service.ingestion_available(USER_ID)
     available.assert_not_called()
     monkeypatch.setattr(settings, "quota_enabled", True)
     assert not document_service.ingestion_available()
+    available.assert_not_called()
+    assert not document_service.ingestion_available(USER_ID)
+    available.assert_called_once_with(USER_ID, enroll=False)
     available.return_value = True
-    assert document_service.ingestion_available()
+    assert document_service.ingestion_available(USER_ID)

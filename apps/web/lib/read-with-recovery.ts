@@ -1,6 +1,9 @@
 // Retry only safe reads. Never replay an upload, delete, consent change or chat POST.
 const transientStatuses = new Set([408, 500, 502, 503, 504])
-const delays = [500, 1500]
+// The live free-tier backend took longer than the previous ~62-second budget.
+const delays = [500, 1500, 10_000, 25_000, 40_000, 50_000]
+const recoveryBudgetMs = 150_000
+const requestTimeoutMs = 30_000
 
 function pause(ms: number, signal?: AbortSignal | null) {
   return new Promise<void>((resolve, reject) => {
@@ -18,19 +21,19 @@ function pause(ms: number, signal?: AbortSignal | null) {
 
 export async function readWithRecovery(url: string, init: RequestInit = {}): Promise<Response> {
   if ((init.method ?? 'GET').toUpperCase() !== 'GET') throw new Error('Only GET requests may be retried')
-  const parent = init.signal
+  const deadline = AbortSignal.timeout(recoveryBudgetMs)
+  const recovery = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
   for (let attempt = 0; ; attempt++) {
-    parent?.throwIfAborted()
-    const timeout = AbortSignal.timeout(20_000)
-    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout
+    recovery.throwIfAborted()
+    const signal = AbortSignal.any([recovery, AbortSignal.timeout(requestTimeoutMs)])
     try {
       const response = await fetch(url, { ...init, signal, cache: 'no-store' })
       if (!transientStatuses.has(response.status) || attempt >= delays.length) return response
       // Release the failed response before retrying.
       if (response.body) void response.body.cancel().catch(() => {})
     } catch (error) {
-      if (parent?.aborted || attempt >= delays.length) throw error
+      if (recovery.aborted || attempt >= delays.length) throw error
     }
-    await pause(delays[attempt], parent)
+    await pause(delays[attempt], recovery)
   }
 }

@@ -27,6 +27,7 @@ jobs:
       - run: npm ci --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npx eslint lib/read-with-recovery.ts components/DocumentViewer.tsx components/ChatHistorySidebar.tsx components/ChatPanel.tsx components/DocumentDashboard.tsx components/DocumentWorkspaceClient.tsx components/InferenceAuthorization.tsx components/AuthChallenge.tsx components/PublicDemo*.tsx app/dashboard app/login app/signup app/forgot-password app/reset-password app/verify-email app/auth utils/supabase middleware.ts
+      - run: node --test tests/read-with-recovery.test.mjs tests/citation-navigation.test.mjs
       - run: npm run build
   scan:
     needs: frontend

@@ -1,219 +1,56 @@
-# DocuMind AI — Evaluation Framework
+# Evaluation methodology
 
-> **Status:** Draft v1.0
-> **Last updated:** 2026-08-15
-> **Decision key:** DECIDED · PROPOSED · OPEN DECISION
->
-> This document defines HOW the AI system will be evaluated.
-> It does NOT contain performance results — those will be populated during implementation and testing.
+This evaluation freezes the frontend at `6fdaddcd829498fb3aa8508e74e5d0b93e0bf604` and the backend at `6216c25cbc3d8ace6dbd9ba0486efaf24a8abb17`. The two commits have identical `apps/api` trees. All tests used the main release checkout. The Windows lab used Python 3.14.4 and ONNX Runtime 1.31.1. The deployment Dockerfile specifies Python 3.13 and ONNX Runtime 1.32.0. Exact library versions, file hashes, model profile and application tree identity accompany the results. [Results](BENCHMARK_REPORT.md) · [Raw records](../apps/api/benchmarks/results/final_local.json)
 
----
+## Corpus and independent reference check
 
-## 1. Evaluation Goals
+The original benchmark has 20 English synthetic PDFs and 50 published questions. All files were parsed, including distractor documents. Only 13 documents have original answerable questions. Many long documents repeat one paragraph across pages. The original 50 questions have been used in development and previous benchmarks.
 
-The evaluation framework measures three dimensions:
+Before ranking, six new questions were fixed in a separate file. They cover a cross-page calculation, a numerical table comparison, an expense summary, a question with an ambiguous total, a misleading instruction and a question absent from the invoice. Their split is held out by question. The documents are shared. Four have physical-page targets. The two others call for clarification or abstention. [Original references](../apps/api/benchmarks/ground_truth_50.json) · [Held-out references](../apps/api/benchmarks/held_out.json)
 
-1. **Retrieval quality** — Does the system find the right document chunks?
-2. **Generation quality** — Are the AI-generated answers correct, faithful, and well-cited?
-3. **System performance** — Is the system fast and reliable enough for production use?
+Reference checks use native PDF page text extracted independently of the chunk ranking. For the original answerable questions, every listed key phrase must occur on the same physical page after case and whitespace normalization. Every question has at least one such page. For q45, 22 repeated pages qualify. The held-out finance references use physical pages 1 and 2. Page 1 gives annual revenue of $142.8M and Q3/Q4 subscription revenues of $30.8M/$32.4M. Page 2 gives $98.4M of operating expenses, comprising $48.2M, $32.1M and $18.1M. These support the $44.4M difference and $1.6M quarter-to-quarter increase. The ambiguous and out-of-context invoice prompts have no unique evidence target. This is a reproducible phrase check and a source review of the new questions. Independent human adjudication of all original prose answers remains outstanding.
 
----
+## What the retriever measures
 
-## 2. Retrieval Metrics
+The harness calls the release PDF adapter, page-aware chunker, checksum-verifying CPU encoder and BGE Qdrant writer. It verifies each indexed generation. Each query embeds once, then searches a disposable in-memory cosine index filtered by synthetic owner, selected document and generation. Existing answerable rows use the ground-truth document as the workspace scope. Out-of-scope rows use the invoice. This evaluates locating evidence *within an already selected document*. It excludes cross-document discovery, SQL authorization latency, query routing, overview sampling, cache hits, generation and network transit.
 
-### 2.1 Metrics
+The lab retrieves up to 30 candidate chunks at cosine ≥0.3. Pages are deduplicated in score order before scoring. Thus a page ranks by its best candidate chunk. This exposes page coverage for k up to 10 even when several top chunks share a page. It differs from the production chat context budget. The JSON records each ranked chunk index, physical page, score and matched evidence terms. Document ID, source hash and chunk index allow reconstruction without duplicating full documents in evidence.
 
-| Metric | Definition | Target |
-|--------|-----------|--------|
-| **Recall@K** | Fraction of relevant chunks in the ground-truth set that appear in the top-K retrieval results | To be determined empirically |
-| **Precision@K** | Fraction of the top-K retrieval results that are relevant | To be determined empirically |
-| **MRR** (Mean Reciprocal Rank) | Average of 1/rank for the first relevant result across queries | To be determined empirically |
-| **Hit Rate@K** | Fraction of queries where at least one relevant chunk is in top-K | To be determined empirically |
+- Recall@k is the fraction of reference pages retrieved. Precision@k divides the number of relevant distinct pages by **k**, even for documents shorter than k. Hit@k counts any reference page in the first k. Results average equally over answerable queries.
+- MRR@10 averages the reciprocal rank of the first relevant page. Binary nDCG@10 discounts later relevant pages by log2(rank + 1) and divides by the ideal gain for that question.
+- Evidence coverage measures the fraction of unique expected terms present across the top ten **chunks**. It does not score the relationships among those terms. The seven queries without a page label are retained with null scores. They contribute latency observations.
+- The runner saves null answers and citations when generation is unmeasured. A future authorized hosted evaluation would compare each atomic answer claim with its cited evidence, check physical pages, completeness and unsupported claims, then grade abstention on the negative set. No model judge was used here.
 
-### 2.2 Evaluation Process
+## Benchmark and test inventory
 
-1. Prepare an evaluation dataset (see Section 5)
-2. For each query, run retrieval against Qdrant
-3. Compare retrieved chunk IDs against ground-truth relevant chunk IDs
-4. Compute metrics at K = 3, 5, 10
+| Existing entry | Contract and decision |
+|---|---|
+| generate_dataset, dataset PDFs, ground_truth_50 | Reused committed fixtures. Regeneration would replace the corpus and break hash comparability. |
+| benchmark_ingestion, benchmark_retrieval | Historical Gemini encoder, fixed tenant/mapping and configured Qdrant writes or reads. Ingestion bypasses browser registration and worker admission. Archived. |
+| benchmark_rag_and_e2e, benchmark_llm_routing | Historical service calls, generated text logs and repeated provider trials including forced fallback. Incompatible with current consent and budget policy. Archived. |
+| benchmark_api_concurrency, benchmark_resources_and_db | In-process identity override and configured dependencies, legacy vectors or host-wide counters. Excluded from current aggregate. |
+| benchmark_bge_runtime | Reused in a fresh local process to measure first encode, warm encode and native memory. |
+| run_all, benchmark_local_api, benchmark_local_sql | Current bounded harnesses use local model files, synthetic text, in-process HTTP, in-memory Qdrant and in-memory PostgreSQL/WASM. A ranking failure stops the run. Restart reconstructs the index from the committed corpus. |
+| apps/api/tests, apps/web/tests, supabase/tests | Full pytest under two configurations, Node citation tests, two-width browser workflow and interaction profile, six SQL files against release migrations. |
+| Prior reports and archived JSON | Preserve historical methods and configurations. Historical results have different relevance units, service boundaries or models. [Historical report](https://github.com/aryxn-builds/DocuMind-AI/blob/6fdaddcd829498fb3aa8508e74e5d0b93e0bf604/docs/BENCHMARK_REPORT.md) · [Historical release record](PUBLIC_RELEASE_REPORT.md) |
 
-### 2.3 Variables to Test
+The local alternative to driving the hosted stack sacrifices network, real email, worker dispatch and provider measurements. It supplies repeatable page judgments at zero additional infrastructure cost. The published portfolio uses local evidence only. No production objects, policies, worker settings or deployments were changed.
 
-| Variable | Options |
-|----------|---------|
-| Embedding model | Gemini Embeddings (e.g. gemini-embedding-2) |
-| Chunking strategy | Fixed-size (256/512/1024 tokens), semantic |
-| Query preprocessing | Raw query, query expansion, instruction-prefixed |
-| K value | 3, 5, 10, 20 |
-| Reranking | None, cross-encoder |
+## Repeat the measurements
 
----
+From `apps/api` in an isolated environment, install the release requirements, development requirements and the benchmark-only process sampler (`python -m pip install -r requirements.txt -r requirements-dev.txt psutil`). Prepare the model with `python -m scripts.prepare_bge ./bge-model`. Set `BGE_ARTIFACT_DIR` to that directory's absolute path. Run:
 
-## 3. Generation Metrics
-
-### 3.1 Metrics
-
-| Metric | Definition | Evaluation Method |
-|--------|-----------|-------------------|
-| **Answer Correctness** | Does the answer accurately address the question? | Human evaluation or LLM-as-judge |
-| **Faithfulness** | Is every claim in the answer supported by the retrieved context? | Manual verification or automated check |
-| **Citation Accuracy** | Do citations point to the correct source chunks? | Automated: match citation IDs against retrieved chunks |
-| **Citation Completeness** | Are all factual claims backed by citations? | Manual review |
-| **Hallucination Rate** | Fraction of responses containing claims not supported by context | Manual review |
-| **Refusal Accuracy** | Does the system correctly refuse when the answer is not in the context? | Automated: test with out-of-scope queries |
-
-### 3.2 Evaluation Process
-
-1. For each query in the evaluation dataset:
-   - Run full RAG pipeline (retrieve + generate)
-   - Compare generated answer against reference answer
-   - Verify each citation against source chunks
-   - Flag any unsupported claims
-2. Aggregate scores across the dataset
-
-### 3.3 LLM-as-Judge (PROPOSED)
-
-For scalable evaluation, use a separate LLM to judge answer quality:
-
-| Dimension | Judging Prompt |
-|-----------|---------------|
-| Correctness | "Given the reference answer and the generated answer, rate correctness 1-5" |
-| Faithfulness | "Given the context chunks and the generated answer, is every claim supported? Rate 1-5" |
-| Completeness | "Does the generated answer address all aspects of the question? Rate 1-5" |
-
-**OPEN DECISION:** Which LLM to use as judge. Should be different from the generation model to avoid self-evaluation bias.
-
----
-
-## 4. System Performance Metrics
-
-### 4.1 Metrics
-
-| Metric | Definition | Measurement |
-|--------|-----------|-------------|
-| **Ingestion Latency** | Time from upload to document becoming "ready" | Measured per document, segmented by page count |
-| **Embedding Latency** | Time to embed all chunks for a document | Measured per document |
-| **Retrieval Latency** | Time for Qdrant search to return results | Measured per query (P50, P95, P99) |
-| **Generation Latency** | Time from query receipt to full response delivery | Measured per chat request (P50, P95, P99) |
-| **End-to-End Latency** | Total time from user sending query to seeing the answer | Measured per chat interaction |
-| **Failure Rate** | Percentage of requests that result in errors | Measured per endpoint |
-| **Processing Success Rate** | Percentage of documents that process successfully | Measured across all upload attempts |
-
-### 4.2 Performance Budgets (PROPOSED)
-
-These are aspirational targets, not verified benchmarks:
-
-| Operation | Target |
-|-----------|--------|
-| Retrieval (Qdrant search) | < 200ms P95 |
-| Full RAG (retrieve + generate) | < 5s P95 |
-| Document processing (< 20 pages) | < 60s |
-| Document processing (< 100 pages) | < 5min |
-| API response (non-AI) | < 200ms P95 |
-
-**Note:** These targets have NOT been validated. Actual performance depends on infrastructure, model size, and document complexity.
-
----
-
-## 5. Evaluation Dataset
-
-### 5.1 Dataset Structure
-
-The evaluation dataset should contain:
-
-| Field | Description |
-|-------|-------------|
-| `document_id` | Reference to test document |
-| `document_type` | PDF, DOCX, scanned image |
-| `query` | User question |
-| `reference_answer` | Human-written correct answer |
-| `relevant_chunk_ids` | Ground-truth chunk IDs that contain the answer |
-| `relevant_pages` | Page numbers where the answer can be found |
-| `difficulty` | easy, medium, hard |
-| `category` | factual, analytical, comparison, table, multi-hop |
-
-### 5.2 Dataset Composition
-
-| Category | Description | Example |
-|----------|-------------|---------|
-| **Factual** | Direct fact lookup | "What year was the study published?" |
-| **Analytical** | Requires reasoning over text | "What are the implications of finding X?" |
-| **Table** | Answer requires table data | "What was the revenue in Q3?" |
-| **Multi-hop** | Answer spans multiple chunks/pages | "How does the conclusion relate to the hypothesis in the introduction?" |
-| **Out-of-scope** | Answer is NOT in the document | "What is the capital of France?" (for a medical paper) |
-| **Comparison** | Compare information across sections/documents | "How do the two methods differ in accuracy?" |
-
-### 5.3 Dataset Size
-
-**PROPOSED:**
-- Minimum 50 query-answer pairs for initial evaluation
-- Distributed across categories and difficulty levels
-- Covering at least 5 different test documents
-- Include at least 5 scanned/OCR documents
-
-### 5.4 Dataset Creation Process
-
-1. Select representative test documents (mix of formats, lengths, content types)
-2. Process documents through the pipeline
-3. Manually create queries spanning different categories
-4. Manually identify relevant chunks and write reference answers
-5. Peer review for accuracy and completeness
-
-**OPEN DECISION:** Whether to use synthetic evaluation data generated by an LLM to supplement manual data. Useful for scale but may introduce biases.
-
----
-
-## 6. Evaluation Pipeline
-
-### 6.1 Automated Evaluation
-
-```mermaid
-flowchart TD
-    A[Load evaluation dataset] --> B[For each query-document pair]
-    B --> C[Run retrieval]
-    C --> D[Compute retrieval metrics<br/>Recall@K, Precision@K, MRR]
-    D --> E[Run full RAG pipeline]
-    E --> F[Compute generation metrics<br/>Citation accuracy, faithfulness]
-    F --> G[Record system metrics<br/>Latency, errors]
-    G --> H[Aggregate results]
-    H --> I[Generate evaluation report]
+```sh
+python -m benchmarks.run_all
+python -m benchmarks.benchmark_local_api
+python -m benchmarks.benchmark_bge_runtime
+python -m pytest tests -q
 ```
 
-### 6.2 Evaluation Frequency
+The optional chart command is `python -m benchmarks.plot_final` with matplotlib installed. It reads the saved JSON and regenerates the two-panel figure.
 
-| Trigger | What to Evaluate |
-|---------|-----------------|
-| Embedding model change | Full retrieval evaluation |
-| Chunking strategy change | Full retrieval + generation evaluation |
-| LLM model/provider change | Full generation evaluation |
-| Prompt template change | Generation evaluation |
-| System architecture change | System performance evaluation |
-| Before release | Full evaluation |
+The CI comparison sets `ALLOW_LEGACY_MODEL_PIPELINE=true` only in the isolated test process. The API tests used synthetic Supabase settings and loopback dependency URLs. Run `node --test apps/web/tests/citation-navigation.test.mjs` from repository root. The SQL command is `node apps/api/benchmarks/benchmark_local_sql.cjs` from root with `@electric-sql/pglite@0.6.1` available on Node's module path. It reports a failing exit status if a suite fails.
 
----
+For browser tests, install locked frontend dependencies in `apps/web`. Build with fixture API and Supabase URLs both set to `http://127.0.0.1:48321`, a synthetic anon key and Turnstile site key, `DOCUMIND_PUBLIC_SIGNUP=true` and `DOCUMIND_AUTH_SITE_URL=http://127.0.0.1:48322`. Keep the same environment for `node tests/p0-browser.mjs`. Set `DOCUMIND_PLAYWRIGHT` to the Playwright package directory containing index.mjs and `DOCUMIND_BROWSER_EXE` to a Chromium-compatible browser. Repeat with `DOCUMIND_PROFILE=1` for the interaction measurements. The fixture intercepts external browser requests. It exercises the release web bundle against simulated mail, identity, document and inference services.
 
-## 7. Langfuse Integration
-
-Langfuse provides ongoing observability (not batch evaluation):
-
-| What Langfuse Tracks | Purpose |
-|---------------------|---------|
-| LLM call traces | Monitor individual request quality |
-| Token usage | Track cost per query |
-| Latency breakdown | Identify bottlenecks |
-| Error rates | Monitor reliability |
-| User feedback (future) | Collect implicit quality signals |
-
-**PROPOSED:** Use Langfuse scores/annotations to flag low-quality responses for manual review during development.
-
----
-
-## 8. Open Decisions
-
-| ID | Decision | Status |
-|----|----------|--------|
-| OD-EVAL-01 | LLM-as-judge model selection | OPEN DECISION |
-| OD-EVAL-02 | Synthetic evaluation data generation | OPEN DECISION |
-| OD-EVAL-03 | Exact retrieval K values for evaluation | PROPOSED: 3, 5, 10 |
-| OD-EVAL-04 | User feedback collection mechanism | OPEN DECISION, P1+ |
-| OD-EVAL-05 | CI/CD integration for automated evaluation | OPEN DECISION, post-MVP |
+The measurement artifacts contain synthetic reference answers and evidence identifiers. They omit JWTs, signed links, live document IDs and private excerpts. To roll back this handoff, revert the evaluation commit. There is no schema or application rollback.

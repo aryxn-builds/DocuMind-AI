@@ -5,6 +5,7 @@ import { createClient } from '@/utils/supabase/client'
 import { readLibraryPage, type LibraryPage } from '@/utils/supabase/document-library'
 import { Upload, FileText, Trash2, ArrowRight, Loader2, AlertCircle } from 'lucide-react'
 import { WorkspaceLink } from './WorkspaceLink'
+import { readWithRecovery } from '@/lib/read-with-recovery'
 
 const activeStatuses = new Set(['queued', 'processing', 'retrying'])
 const documentDateFormat = new Intl.DateTimeFormat('en-US', {
@@ -55,6 +56,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const documentAction = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const request = useRef<AbortController | null>(null)
+  const mutationReadiness = useRef<AbortController | null>(null)
   const currentOwner = useRef(true)
   const documents = library?.documents ?? []
   const firstReadyId = documents.find(document => document.status === 'ready')?.id
@@ -62,9 +64,12 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
 
   useEffect(() => {
+    const controller = new AbortController()
+    mutationReadiness.current = controller
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user.id !== ownerId) {
         currentOwner.current = false
+        controller.abort()
         request.current?.abort()
         setLibrary(null)
         setError(null)
@@ -73,6 +78,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
     })
     return () => {
       subscription.unsubscribe()
+      controller.abort()
       request.current?.abort()
     }
   }, [ownerId, supabase])
@@ -154,6 +160,24 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
     }
   }
 
+  const sessionForDocumentMutation = async () => {
+    const signal = mutationReadiness.current?.signal
+    if (!signal || signal.aborted || !currentOwner.current) {
+      throw new Error('Sign in to manage documents.')
+    }
+    try {
+      const ready = await readWithRecovery(`${API_URL}/ready`, { signal })
+      if (!ready.ok) throw new Error('API unavailable')
+    } catch {
+      throw new Error('The document service is temporarily unavailable. Try again shortly.')
+    }
+    signal.throwIfAborted()
+    const { data: { session } } = await supabase.auth.getSession()
+    signal.throwIfAborted()
+    if (session?.user.id !== ownerId) throw new Error('Sign in to manage documents.')
+    return session
+  }
+
   const handleUpload = async (file?: File) => {
     if (!file || !currentOwner.current || uploadInProgress.current) return
     const extension = file.name.split('.').at(-1)?.toLowerCase() ?? ''
@@ -170,8 +194,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
     setError(null)
     
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user.id !== ownerId) throw new Error('Not authenticated')
+      const session = await sessionForDocumentMutation()
 
       // 1. Get signed URL
       const signedUrlRes = await fetch(`${API_URL}/api/v1/documents/signed-url`, {
@@ -244,8 +267,7 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
     setError(null)
     
     try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (session?.user.id !== ownerId) throw new Error('Not authenticated')
+      const session = await sessionForDocumentMutation()
 
       const res = await fetch(`${API_URL}/api/v1/documents/${id}`, {
         method: 'DELETE',

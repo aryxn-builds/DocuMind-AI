@@ -1,5 +1,7 @@
 'use client'
 
+import { readWithRecovery } from '@/lib/read-with-recovery'
+
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 type Authorization = {
@@ -22,11 +24,12 @@ export function InferenceAuthorization({ accessToken, onRevoked }: { accessToken
   const panelId = useId()
 
   const request = useCallback((signal: AbortSignal, authorized?: boolean, version?: string) => {
-    return fetch(endpoint, {
+    const send = authorized === undefined ? readWithRecovery : fetch
+    return send(endpoint, {
       method: authorized === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: authorized === undefined ? undefined : JSON.stringify({ authorized, version }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      signal: authorized === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
       cache: 'no-store',
     }).then(async response => {
       if (signal.aborted) return

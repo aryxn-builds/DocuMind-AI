@@ -1,5 +1,7 @@
 'use client'
 
+import { readWithRecovery } from '@/lib/read-with-recovery'
+
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { Sparkles, Send, Bot, AlertCircle } from 'lucide-react'
 
@@ -205,9 +207,9 @@ export function ChatPanel({
 
     const fetchConversation = async () => {
       try {
-        const res = await fetch(`${API_URL}/api/v1/conversations/${activeConversationId}`, {
+        const res = await readWithRecovery(`${API_URL}/api/v1/conversations/${activeConversationId}`, {
           headers: { Authorization: `Bearer ${accessTokenRef.current}` },
-          signal: AbortSignal.any([abortController.signal, AbortSignal.timeout(30_000)]),
+          signal: abortController.signal,
           cache: 'no-store',
         })
 

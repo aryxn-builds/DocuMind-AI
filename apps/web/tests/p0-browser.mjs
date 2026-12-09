@@ -27,6 +27,7 @@ let recovered = false;
 let challengeFailures = 0;
 const mail = new Map();
 const inferenceGrants = new Map();
+const transientReads = new Map();
 const usedChallenges = new Set();
 const signupAttempts = [];
 let rejectFirstSignup;
@@ -119,6 +120,8 @@ async function handler(req, res) {
   if (parts[0] === 'fixture-upload') return reply(body.length && docs.has(parts[1]) ? 200 : 404, {});
   if (parts[0] === 'fixture-pdf') return reply(200, pdf, 'application/pdf');
   if (!user) return reply(401, { detail: 'Authentication required' });
+  const failedReads = transientReads.get(user.id);
+  if (req.method === 'GET' && failedReads?.delete(url.pathname)) return reply(503, { detail: 'Synthetic transient failure' });
 
   if (url.pathname === '/api/v1/me/inference-authorization') {
     if (req.method === 'POST') {
@@ -366,7 +369,19 @@ async function run() {
     assert.equal(listRequests, expectedLists, 'Polling stops after ready');
     evidence.push('upload-register-refresh-failure-retry-ready-terminal-polling');
     inferenceGrants.set(doc.user_id, false);
+    transientReads.set(doc.user_id, new Set([
+      '/api/v1/documents/' + doc.id,
+      '/api/v1/documents/' + doc.id + '/download-url',
+      '/api/v1/me/inference-authorization',
+      '/api/v1/conversations',
+    ]));
+    const historyReady = owner.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/conversations' &&
+      response.request().method() === 'GET' && response.status() === 200);
     await owner.getByRole('link', { name: 'Ask AI' }).click();
+    if (width < 1024) await owner.getByRole('button', { name: 'Chats', exact: true }).click();
+    await historyReady;
+    if (width < 1024) await owner.getByRole('button', { name: 'Chats', exact: true }).click();
     const consent = owner.getByRole('region', { name: 'AI chat permission' });
     const enable = owner.getByRole('button', { name: 'Enable AI chat' });
     const composer = owner.locator('textarea');
@@ -385,6 +400,8 @@ async function run() {
     if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
     await owner.locator('object[type="application/pdf"]').waitFor();
     if (width < 1024) await owner.getByRole('button', { name: 'Back to chat' }).click();
+    assert.equal(transientReads.get(doc.user_id).size, 0, 'All first-load transient failures recovered without navigation');
+    evidence.push('first-visit metadata, preview, history and permission retry at ' + width + 'px');
     await owner.getByRole('combobox', { name: 'Answer depth' }).selectOption('high');
     assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
@@ -458,6 +475,15 @@ async function run() {
     assert.equal(await other.getByText(doc.original_filename, { exact: true }).count(), 0);
     assert.equal(await other.getByText('Synthetic streamed answer. [Source: 1]', { exact: true }).count(), 0);
     evidence.push('foreign-document-and-conversation-not-rendered');
+    const wordId = randomUUID();
+    docs.set(wordId, { ...doc, id: wordId, original_filename: 'Synthetic browser.docx',
+      file_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    await owner.goto(web + '/dashboard/documents/' + wordId);
+    if (width < 1024) await owner.getByRole('button', { name: 'Preview', exact: true }).click();
+    await owner.getByRole('link', { name: 'Download original document' }).waitFor();
+    assert.equal(await owner.locator('object').count(), 0, 'DOCX must not be embedded as a PDF');
+    evidence.push('DOCX workspace opens without an automatic download at ' + width + 'px');
+    docs.delete(wordId);
     await owner.goto(web + '/dashboard');
     owner.once('dialog', dialog => dialog.accept());
     await owner.getByTitle('Delete document').click();

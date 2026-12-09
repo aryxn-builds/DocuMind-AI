@@ -189,8 +189,9 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       })
 
       if (!signedUrlRes.ok) {
-        const errData = await signedUrlRes.json()
-        throw new Error(errData.detail || 'Failed to get upload URL')
+        const errData = await signedUrlRes.json().catch(() => null)
+        if (signedUrlRes.status === 503) throw new Error('Document processing is temporarily unavailable. The processing service must be online and have capacity. No file was uploaded.')
+        throw new Error(typeof errData?.detail === 'string' ? errData.detail : 'Failed to get upload URL')
       }
 
       const { document_id, signed_url, file_path } = await signedUrlRes.json()
@@ -216,13 +217,16 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
       })
 
       if (!registerRes.ok) {
-        const errData = await registerRes.json()
-        throw new Error(errData.detail || 'Failed to register document')
+        const errData = await registerRes.json().catch(() => null)
+        throw new Error(typeof errData?.detail === 'string' ? errData.detail : 'Failed to register document')
       }
 
       await fetchDocuments()
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (currentOwner.current) {
+        await fetchDocuments()
+        setError(err instanceof Error ? err.message : 'Upload failed. Try again.')
+      }
     } finally {
       uploadInProgress.current = false
       setIsUploading(false)
@@ -251,11 +255,17 @@ export function DocumentDashboard({ ownerId, initialPage }: { ownerId: string; i
         }
       })
       
-      if (!res.ok) throw new Error('Failed to delete document')
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new Error(typeof data?.detail === 'string' ? data.detail : `Could not delete document (HTTP ${res.status}).`)
+      }
       
       await fetchDocuments()
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (currentOwner.current) {
+        await fetchDocuments()
+        setError(err instanceof Error ? err.message : 'Could not delete document. Try again.')
+      }
     } finally {
       documentAction.current = false
       setActingOn(null)

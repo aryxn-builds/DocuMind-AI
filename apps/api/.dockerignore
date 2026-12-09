@@ -4,5 +4,6 @@
 !app/**
 !scripts/
 !scripts/prepare_bge.py
+!scripts/patch_glibc.py
 **/__pycache__/
 **/*.pyc

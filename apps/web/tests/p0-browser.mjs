@@ -373,8 +373,15 @@ async function run() {
       '/api/v1/documents/' + doc.id,
       '/api/v1/documents/' + doc.id + '/download-url',
       '/api/v1/me/inference-authorization',
+      '/api/v1/conversations',
     ]));
+    const historyReady = owner.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/conversations' &&
+      response.request().method() === 'GET' && response.status() === 200);
     await owner.getByRole('link', { name: 'Ask AI' }).click();
+    if (width < 1024) await owner.getByRole('button', { name: 'Chats', exact: true }).click();
+    await historyReady;
+    if (width < 1024) await owner.getByRole('button', { name: 'Chats', exact: true }).click();
     const consent = owner.getByRole('region', { name: 'AI chat permission' });
     const enable = owner.getByRole('button', { name: 'Enable AI chat' });
     const composer = owner.locator('textarea');
@@ -394,6 +401,7 @@ async function run() {
     await owner.locator('object[type="application/pdf"]').waitFor();
     if (width < 1024) await owner.getByRole('button', { name: 'Back to chat' }).click();
     assert.equal(transientReads.get(doc.user_id).size, 0, 'All first-load transient failures recovered without navigation');
+    evidence.push('first-visit metadata, preview, history and permission retry at ' + width + 'px');
     await owner.getByRole('combobox', { name: 'Answer depth' }).selectOption('high');
     assert(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 

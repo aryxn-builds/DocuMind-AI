@@ -28,6 +28,18 @@ RUN set -eu; \
     dpkg-deb -e "$1" /patch/libssl/control; \
     cp /patch/libssl/control/md5sums /runtime-patch/var/lib/dpkg/status.d/libssl3t64.md5sums
 
+# Update glibc and its loader together while retaining the runtime file allowlist.
+RUN set -eu; \
+    mkdir -p /patch/glibc /glibc-patch/var/lib/dpkg/status.d; \
+    cd /patch/glibc; \
+    apt-get download 'libc6=2.41-12+deb13u6' 'libc-bin=2.41-12+deb13u6'; \
+    for package in libc6 libc-bin; do \
+        dpkg-deb -x "${package}_"*.deb /glibc-patch; \
+        dpkg-deb -f "${package}_"*.deb > "/glibc-patch/var/lib/dpkg/status.d/$package"; \
+        dpkg-deb -e "${package}_"*.deb "$package"; \
+        cp "$package/md5sums" "/glibc-patch/var/lib/dpkg/status.d/$package.md5sums"; \
+    done
+
 # Build upstream fixes for native libraries that still lack trixie updates.
 # Only the resulting shared objects are copied into the runtime.
 FROM runtime-security AS native-libraries
@@ -76,6 +88,9 @@ COPY --from=runtime-security /runtime-patch/ /
 # Remove superseded libraries and optional terminal libraries as well as
 # their package records. No application command needs an interactive shell.
 USER 0:0
+RUN --mount=type=bind,from=runtime-security,source=/glibc-patch,target=/glibc-patch \
+    --mount=type=bind,source=scripts/patch_glibc.py,target=/patch_glibc.py \
+    ["/usr/bin/python3", "/patch_glibc.py"]
 RUN ["/usr/bin/python3", "-c", "from pathlib import Path\nimport shutil\nsystem_libs = Path('/usr/lib/x86_64-linux-gnu')\npackage_status = Path('/var/lib/dpkg/status.d')\npackage_libraries = {'libuuid1': ['libuuid.so.1'], 'libsqlite3-0': ['libsqlite3.so.0'], 'libexpat1': ['libexpat.so.1'], 'libncursesw6': ['libformw.so.6', 'libmenuw.so.6', 'libncursesw.so.6', 'libpanelw.so.6'], 'libtinfo6': ['libtic.so.6', 'libtinfo.so.6'], 'libreadline8t64': ['libhistory.so.8', 'libreadline.so.8']}\nfor package, patterns in package_libraries.items():\n    for soname in patterns:\n        for library in system_libs.glob(soname + '*'):\n            library.unlink()\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)\nshutil.rmtree('/usr/lib/python3.13')\nfor binary in ('/usr/bin/python3', '/usr/bin/python3.13'):\n    Path(binary).unlink()\nfor library in system_libs.glob('libpython3.13.so*'):\n    library.unlink()\nfor package in ('libpython3.13-minimal', 'libpython3.13-stdlib', 'python3.13-minimal', 'python3.13-venv'):\n    (package_status / package).unlink()\n    (package_status / (package + '.md5sums')).unlink(missing_ok=True)"]
 COPY --from=native-libraries /native/ /
 COPY --from=python-runtime /opt/cpython/bin/python3.13 /opt/cpython/bin/python3.13

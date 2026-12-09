@@ -31,6 +31,8 @@ const transientReads = new Map();
 const usedChallenges = new Set();
 const signupAttempts = [];
 let rejectFirstSignup;
+let failNextReadiness = false;
+let readinessRecovered = false;
 
 function acceptChallenge(input) {
   const challenge = input.gotrue_meta_security?.captcha_token;
@@ -74,6 +76,14 @@ async function handler(req, res) {
     res.end(type === 'application/json' ? JSON.stringify(data) : data);
   };
   if (req.method === 'OPTIONS') return reply(204, null);
+  if (url.pathname === '/ready' && req.method === 'GET') {
+    if (failNextReadiness) {
+      failNextReadiness = false;
+      return reply(503, { detail: 'Synthetic backend startup' });
+    }
+    readinessRecovered = true;
+    return reply(200, { status: 'ready' });
+  }
   const token = req.headers.authorization?.split(' ')[1];
   const user = tokens.get(token);
   const chunks = [];
@@ -349,10 +359,13 @@ async function run() {
     assert.equal(await owner.getByRole('button', { name: 'Check upload availability' }).count(), 0);
     await owner.locator('input[type=file]:enabled').waitFor({ state: 'attached' });
     evidence.push(`login and transient CAPTCHA recovery at ${width}px`);
+    failNextReadiness = true;
+    readinessRecovered = false;
     await owner.locator('input[type=file]').setInputFiles({
       name: 'Synthetic browser.pdf', mimeType: 'application/pdf', buffer: pdf,
     });
     await owner.getByText('Queued for a worker', { exact: true }).waitFor();
+    assert.equal(readinessRecovered, true, 'Readiness recovered before initiating the upload');
     const doc = [...docs.values()].find(row => row.user_id === accounts.get(firstEmail).user.id);
     doc.created_at = '2026-12-07T00:30:00Z';
     await owner.reload();
@@ -486,8 +499,11 @@ async function run() {
     docs.delete(wordId);
     await owner.goto(web + '/dashboard');
     owner.once('dialog', dialog => dialog.accept());
+    failNextReadiness = true;
+    readinessRecovered = false;
     await owner.getByTitle('Delete document').click();
     await owner.getByText(doc.original_filename, { exact: true }).waitFor({ state: 'detached' });
+    assert.equal(readinessRecovered, true, 'Readiness recovered before deleting the fixture');
     await owner.getByRole('button', { name: 'Sign out' }).click();
     await owner.waitForURL('**/login');
     await owner.goto(web + '/dashboard');

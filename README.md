@@ -91,6 +91,25 @@ Business routes below use `/api/v1` and require a bearer token. Root liveness an
 
 The detailed tables include latency distributions, API concurrency, SQL, memory, cold encoder startup, browser timings, category splits and individual failures. The follow-up verified the API-only document and Storage write boundary from committed migrations in isolated PostgreSQL/WASM. Earlier Gemini and document-hit benchmarks have different contracts. [Detailed results](docs/BENCHMARK_REPORT.md) · [Per-query evidence](apps/api/benchmarks/results/final_local.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
 
+## Redis caching — experimental qualification
+
+A separate [Redis lab branch](https://github.com/aryxn-builds/DocuMind-AI/tree/feature/redis-cache-lab) implements a cache-aside L2 for BGE query embeddings and retrieval candidates alongside the existing process-local LRU. It uses tenant-scoped HMAC keys and signed values, generation-aware logical invalidation, a 300-second TTL, bounded connections and graceful fallback. Cached candidates still require authoritative evidence validation; raw document text and generated answers are not cached.
+
+| Isolated benchmark (real Redis, Qdrant and PostgreSQL/PostgREST) | LRU only | LRU + Redis |
+|---|---:|---:|
+| Cold unique p50, 56 requests/mode | 10.65 ms | 11.74 ms |
+| Warm repeated p50, 160 requests/mode | 4.76 ms | 3.13 ms |
+| Mixed p50, 160 requests/mode, concurrency 1 | 4.98 ms | 3.31 ms |
+| Mixed p95, same workload | 12.07 ms | 13.89 ms |
+| Qdrant calls, same workload | 160 | 48 |
+| Mixed throughput, concurrency 20, 160 requests/mode | 210.8 req/s | 242.7 req/s |
+
+Redis reduced mixed median retrieval latency by **33.5%** and Qdrant calls by **70%**, with a **15.0% p95 regression** and a **10.2% cold median regression**. BGE computations remained 48 in both mixed modes. All 2,080 synthetic parity comparisons matched; 198 API/lab tests passed, including 19 Redis-specific cases. The 20-PDF corpus retained 100% page Hit Rate@3 and 97.22% page Recall@3. These are isolated retrieval measurements, not hosted or generation latency.
+
+**Deployment decision: NO-GO for hosted Redis.** Production retains its existing LRU; the lab runtime is not merged or deployed. Single-instance hosting, unmeasured remote cache latency, unverified production RLS and derived-data retention require further qualification before any hosted rollout. Additional infrastructure cost for the experiment: ₹0.
+
+[Qualification report and interview Q&A](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/docs/REDIS_CACHE_BENCHMARK.md) · [Implementation](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/app/services/redis_cache.py) · [Raw results](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.json) · [Comparison charts](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.png) · [Passing CI](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/48567865200)
+
 ## Release and recovery
 
 Vercel serves the Next.js frontend. Render runs a pinned FastAPI image, and the Windows worker runs independently. The deployed API tree matches the GitHub release. Recovery added first-visit handling for metadata, preview, consent and history, plus a readiness check before document mutations. The local regression and hosted preflight records describe the evidence for each path. [Release qualification](docs/FEATURE_FREEZE.md) · [Hosted evaluation protocol](docs/HOSTED_EVALUATION.md)

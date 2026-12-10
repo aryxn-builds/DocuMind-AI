@@ -70,6 +70,7 @@ def seed(qdrant_url, evidence_url, db_url):
     store = QdrantService(BGE, client=QdrantClient(url=qdrant_url))
     if store.client.collection_exists(BGE.collection):
         raise ValueError("Use a fresh Qdrant service for each run")
+    store.provision_bge()
     encoder = BgeEmbeddingService()
     doc_rows, chunk_rows, documents, references = [], [], {}, {}
     for number, item in enumerate(docset["documents"]):

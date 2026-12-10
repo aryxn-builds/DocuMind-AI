@@ -42,6 +42,7 @@ from app.core.config import settings
 from app.repositories import chunk_repository, document_repository
 from app.schemas.chat import SearchRequest
 from app.services.retrieval_service import RetrievalService
+from benchmarks.benchmark_bge_runtime import peak_rss_bytes
 from benchmarks.redis_lab_support import LabRedis
 from benchmarks.run_all import BASE, distribution, normalized, scores
 
@@ -174,6 +175,8 @@ def observed(fn, name):
             value = fn(*args, **kwargs)
             if stage.startswith("cache_read_") and value is not None:
                 trace["counts"][stage + "_value"] += 1
+            if stage == "evidence":
+                TRACE.candidates = args[2]
             return value
         finally:
             trace["stages_ms"].setdefault(stage, []).append(ms(start))
@@ -184,6 +187,13 @@ def observed(fn, name):
 
 def ms(start):
     return round((time.perf_counter_ns() - start) / 1e6, 4)
+
+
+def timing_summary(values):
+    result = distribution(values)
+    if len(values) < 1000:
+        result.pop("p99", None)
+    return result
 
 
 @dataclass(frozen=True)
@@ -236,27 +246,34 @@ def request(retrieval, questions, query_index, top_k=10):
     owner, doc, query, _ = questions[query_index]
     req = SearchRequest(query=query, document_id=doc, top_k=top_k)
     trace = TRACE.request = {"query_index": query_index, "stages_ms": {}, "counts": Counter()}
+    TRACE.candidates = []
     start = time.perf_counter_ns()
     try:
         result = retrieval.search(owner, req)
+        trace["total_ms"] = ms(start)
         # Keep evidence content and candidate IDs in process memory only.
         evidence = [(*row.model_dump().values(), row.document_title) for row in result.results]
-        identity = sha256(repr(evidence).encode()).hexdigest()
+        identity = tuple(
+            sha256(repr(items).encode()).digest() for items in (TRACE.candidates, evidence)
+        )
         pages = list(dict.fromkeys(row.page_number for row in result.results))
         trace["ok"] = True
         return trace, identity, pages
     except Exception as exc:
+        trace["total_ms"] = ms(start)
         trace["ok"] = False
         trace["error_type"] = type(exc).__name__
         return trace, None, []
     finally:
-        trace["total_ms"] = ms(start)
         TRACE.request = None
+        TRACE.candidates = None
 
 
 def run_workload(target, questions, order, warm, concurrency=1, *, expiry=False, top_k=10):
     with ExitStack() as resources:
+        setup_start = time.perf_counter_ns()
         retrieval, evidence, vector_client = service_for(target)
+        setup_ms = ms(setup_start)
         resources.callback(evidence.aclose)
         resources.callback(vector_client.close)
         if retrieval._redis:
@@ -301,6 +318,8 @@ def run_workload(target, questions, order, warm, concurrency=1, *, expiry=False,
             "cpu_s": cpu_seconds,
             "cpu_pct_one_core": 100 * cpu_seconds / elapsed,
             "rss_end_bytes": proc.memory_info().rss,
+            "process_peak_rss_bytes": peak_rss_bytes(),
+            "service_setup_ms": setup_ms,
             "l1_entries_end": len(retrieval._embeddings),
             "l1_hits": l1_hits,
             "l1_lookups": l1_lookups,
@@ -311,10 +330,10 @@ def run_workload(target, questions, order, warm, concurrency=1, *, expiry=False,
             "embedding_calls": counts["embed"],
             "qdrant_calls": counts["qdrant"],
             "redis_commands_attempted": counts["redis_get"] + counts["redis_set"],
-            "stages_ms": {name: distribution(values) for name, values in stage_samples.items()},
-            "retrieval_ms": distribution([row["total_ms"] for row in rows]),
-            "candidate_hit_ms": distribution(hit_rows) if hit_rows else None,
-            "candidate_miss_ms": distribution(miss_rows) if miss_rows else None,
+            "stages_ms": {name: timing_summary(values) for name, values in stage_samples.items()},
+            "retrieval_ms": timing_summary([row["total_ms"] for row in rows]),
+            "candidate_hit_ms": timing_summary(hit_rows) if hit_rows else None,
+            "candidate_miss_ms": timing_summary(miss_rows) if miss_rows else None,
             "samples": rows,
         }
         return result, signatures, pages
@@ -349,12 +368,17 @@ def report_workload(server, target, questions, order, warm, concurrency=1, **opt
 
 
 def parity(expected, actual, order):
+    comparisons = list(zip(order, expected, actual, strict=True))
     return {
         "compared": len(order),
         "mismatch_query_indexes": [
-            index
-            for index, left, right in zip(order, expected, actual, strict=True)
-            if left is None or left != right
+            index for index, left, right in comparisons if left is None or left != right
+        ],
+        "candidate_mismatch_query_indexes": [
+            i for i, a, b in comparisons if a is None or b is None or a[0] != b[0]
+        ],
+        "evidence_mismatch_query_indexes": [
+            i for i, a, b in comparisons if a is None or b is None or a[1] != b[1]
         ],
     }
 
@@ -424,6 +448,7 @@ def evaluate(args):
         "quality": {},
     }
     assert output["corpus"]["pages"] == 209 and output["corpus"]["chunks"] == 228
+    print("Seeded the isolated 20-PDF index and authoritative evidence store.", flush=True)
     with tempfile.TemporaryDirectory(prefix="documind-redis-benchmark-") as directory:
         with LabRedis(
             Path(directory), executable=args.redis_server, image=args.redis_image
@@ -433,6 +458,7 @@ def evaluate(args):
                 return Target(mode, *cfg, server.url, secret or secrets.token_hex(32), ttl)
 
             for number, (name, (order, warm, concurrency)) in enumerate(specifications.items()):
+                print(f"Measuring {name}.", flush=True)
                 modes = list(MODES)
                 modes = modes[number % len(modes) :] + modes[: number % len(modes)]
                 runs, signatures = {}, {}
@@ -518,7 +544,7 @@ def evaluate(args):
             offline = {}
             for mode in MODES:
                 run, signature, _ = run_workload(
-                    outage if mode == REDIS_MODE else target(mode), questions, seeds, seeds
+                    outage if mode == REDIS_MODE else target(mode), questions, seeds, []
                 )
                 offline[mode] = {"run": run, "parity": parity(expected, signature, seeds)}
             server.start()

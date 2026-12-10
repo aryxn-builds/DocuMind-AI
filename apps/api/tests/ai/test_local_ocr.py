@@ -6,7 +6,7 @@ import pytest
 
 from app.ai.adapters.pdf_adapter import PdfAdapter
 from app.ai.chunker import Chunker
-from app.ai.local_ocr import OcrBudget, extract_scanned_page
+from app.ai.local_ocr import OcrBudget, OcrConfigurationError, extract_scanned_page
 from app.core.config import settings
 
 
@@ -71,8 +71,19 @@ def test_real_ocr_physical_page(enabled, mixed):
 
 def test_missing_language_data_fails_closed(enabled, monkeypatch):
     monkeypatch.setattr(settings, "local_ocr_tessdata_dir", "")
-    with pytest.raises(RuntimeError, match="PDF parsing failed"):
+    with pytest.raises(RuntimeError, match="PDF parsing failed") as error:
         adapter().parse(fixture_pdf())
+    assert isinstance(error.value.__cause__, OcrConfigurationError)
+
+
+def test_invalid_language_data_is_worker_configuration_failure(enabled, monkeypatch, tmp_path):
+    from app.ingestion_worker import classify_failure
+
+    (tmp_path / "eng.traineddata").write_bytes(b"synthetic invalid language data")
+    monkeypatch.setattr(settings, "local_ocr_tessdata_dir", str(tmp_path))
+    with pytest.raises(RuntimeError, match="PDF parsing failed") as error:
+        adapter().parse(fixture_pdf())
+    assert classify_failure(error.value) == ("invalid_config", False)
 
 
 def test_pixel_budget_before_engine(enabled, monkeypatch):

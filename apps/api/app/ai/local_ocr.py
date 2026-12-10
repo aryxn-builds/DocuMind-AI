@@ -8,6 +8,10 @@ from pathlib import Path
 from app.core.config import settings
 
 
+class OcrConfigurationError(ImportError):
+    """The worker cannot initialize its locally installed English OCR data."""
+
+
 class OcrBudget:
     def __init__(self):
         self.pages = 0
@@ -32,16 +36,25 @@ class OcrBudget:
 
 
 def extract_scanned_page(page, budget: OcrBudget) -> list[str]:
-    """Return bounded text blocks; no files, network calls or external subprocess."""
+    """Return bounded text blocks without writing files or making network calls."""
     budget.before_page(page)
-    directory = settings.local_ocr_tessdata_dir
-    if not directory or not (Path(directory) / "eng.traineddata").is_file():
-        raise RuntimeError("Local OCR language data unavailable.") from ImportError("OCR language data")
+    directory = Path(settings.local_ocr_tessdata_dir)
+    try:
+        available = directory.is_absolute() and (directory / "eng.traineddata").is_file()
+    except OSError:
+        available = False
+    if not available:
+        raise OcrConfigurationError("Local OCR language data unavailable.")
     # Full-page OCR intentionally avoids trying to OCR individual image regions.
     # Native Tesseract runs inside the supervised worker child process.
-    textpage = page.get_textpage_ocr(
-        language="eng", dpi=settings.local_ocr_dpi, full=True, tessdata=directory
-    )
+    try:
+        textpage = page.get_textpage_ocr(
+            language="eng", dpi=settings.local_ocr_dpi, full=True, tessdata=str(directory)
+        )
+    except Exception as exc:
+        if "tesseract language init" in str(exc).lower():
+            raise OcrConfigurationError("Local OCR language data could not be loaded.") from None
+        raise
     text = page.get_text("text", textpage=textpage, sort=True)
     budget.check_time()
     if not any(c.isalnum() for c in text):

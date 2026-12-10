@@ -6,6 +6,7 @@ synthetic query indexes, aggregate sizes, and timings are written to evidence.
 
 import argparse
 import json
+import multiprocessing
 import os
 import platform
 import random
@@ -486,6 +487,7 @@ def evaluate(args):
                 }
 
             quality_signatures = {}
+            print("Comparing ranked candidates and authoritative evidence.", flush=True)
             for mode in MODES:
                 run, quality_signatures[mode], pages = report_workload(
                     server,
@@ -509,15 +511,21 @@ def evaluate(args):
 
             process_order = repeated[:40]
             process_runs, process_signatures = {}, {}
+            # Fresh interpreters avoid inheriting threaded ONNX and gRPC state from the parent.
+            worker_context = multiprocessing.get_context("spawn")
             for mode in MODES:
+                print(f"Measuring independent worker processes for {mode}.", flush=True)
                 first = target(mode)
                 # Prime candidate top_k=3 as well as embeddings. Use top_k=10 below to expose L2 embedding reuse.
                 report_workload(server, first, questions, seeds, [], top_k=3)
-                with ProcessPoolExecutor(1) as worker_a, ProcessPoolExecutor(1) as worker_b:
+                with (
+                    ProcessPoolExecutor(1, mp_context=worker_context) as worker_a,
+                    ProcessPoolExecutor(1, mp_context=worker_context) as worker_b,
+                ):
                     a = worker_a.submit(run_workload, first, questions, process_order, [], 5)
                     b = worker_b.submit(run_workload, first, questions, process_order, [], 5)
                     parallel = [a.result(timeout=90), b.result(timeout=90)]
-                with ProcessPoolExecutor(1) as restarted:
+                with ProcessPoolExecutor(1, mp_context=worker_context) as restarted:
                     after_restart = restarted.submit(
                         run_workload, first, questions, process_order, [], 5
                     ).result(timeout=90)
@@ -540,6 +548,7 @@ def evaluate(args):
             }
 
             outage = target(REDIS_MODE)
+            print("Measuring Redis stop and recovery.", flush=True)
             _, expected, _ = report_workload(server, outage, questions, seeds, seeds)
             server.stop()
             offline = {}

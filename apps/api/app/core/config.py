@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     query_cache_ttl_seconds: int = Field(default=180, ge=1, le=900)
     query_cache_valkey_url: str = ""
     # Experimental loopback-only Redis lab; disabled by default.
-    redis_cache_url: str = ""
+    redis_cache_url: str = Field(default="", repr=False)
     redis_cache_signing_secret: str = Field(default="", repr=False)
     redis_cache_ttl_seconds: int = Field(default=300, ge=1, le=900)
     provider_slots: int = Field(default=4, ge=1, le=32)

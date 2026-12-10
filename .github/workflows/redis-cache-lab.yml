@@ -4,15 +4,19 @@ on:
     branches: [feature/redis-cache-lab]
 permissions:
   contents: read
+concurrency:
+  group: redis-cache-lab-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   local-redis:
+    if: github.event.repository.private == false && github.repository == 'aryxn-builds/DocuMind-AI'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       redis:
-        image: redis:7.4-alpine
+        image: redis:7.4.12-alpine
         ports:
-          - 6379:6379
+          - 127.0.0.1:6379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -23,6 +27,8 @@ jobs:
         working-directory: apps/api
     env:
       DOCUMIND_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      DOCUMIND_TEST_REDIS_IMAGE: redis:7.4.12-alpine
+      SUPABASE_URL: http://127.0.0.1:54321
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -30,6 +36,68 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install pytest redis==8.2.0
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt redis==8.2.0
       - run: python -m compileall -q app/services/redis_cache.py app/services/retrieval_service.py app/core/config.py
-      - run: python -m pytest --noconftest -q tests/services/test_redis_cache.py
+      - run: python -m pytest -q -rs --junitxml=${{ runner.temp }}/redis-tests.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: redis-tests
+          path: ${{ runner.temp }}/redis-tests.xml
+          retention-days: 7
+
+  benchmark:
+    if: github.event.repository.private == false && github.repository == 'aryxn-builds/DocuMind-AI'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.20.3
+        ports:
+          - 127.0.0.1:6333:6333
+        env:
+          QDRANT__TELEMETRY_DISABLED: 'true'
+      postgres:
+        image: postgres:17-alpine
+        ports:
+          - 127.0.0.1:5432:5432
+        env:
+          POSTGRES_DB: documind_redis_lab
+          POSTGRES_PASSWORD: local-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d documind_redis_lab"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      postgrest:
+        image: postgrest/postgrest:v16.3
+        ports:
+          - 127.0.0.1:3000:3000
+        env:
+          PGRST_DB_URI: postgresql://postgres:local-fixture-only@postgres:5432/documind_redis_lab
+          PGRST_DB_ANON_ROLE: redis_lab_read
+          PGRST_LOG_LEVEL: crit
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DOCUMIND_LAB_PG_DSN: postgresql://postgres:local-fixture-only@127.0.0.1:5432/documind_redis_lab
+      BGE_ARTIFACT_DIR: ${{ runner.temp }}/bge
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements.txt redis==8.2.0 psutil==7.2.2 'psycopg[binary]==3.3.10' pymupdf==1.28.2 qdrant-client==1.19.0 numpy==2.5.2
+      - run: python -m scripts.prepare_bge "$BGE_ARTIFACT_DIR"
+      - run: docker pull redis:7.4.12-alpine
+      - run: curl --retry 12 --retry-connrefused --fail --silent http://127.0.0.1:6333/healthz
+      - run: python -m benchmarks.benchmark_redis_cache --redis-image redis:7.4.12-alpine --output "$RUNNER_TEMP/redis_cache_benchmark.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: redis-cache-benchmark
+          path: ${{ runner.temp }}/redis_cache_benchmark.json
+          retention-days: 7

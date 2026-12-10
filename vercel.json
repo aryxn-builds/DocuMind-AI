@@ -1,6 +1,7 @@
 {
   "git": {
     "deploymentEnabled": {
+      "feature/redis-cache-lab": false,
       "feature/secure-functionality-restoration": false,
       "feature/public-release-qualification": false,
       "docs/final-evaluation": false

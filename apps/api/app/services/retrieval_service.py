@@ -4,13 +4,13 @@ DocuMind AI — Retrieval Service.
 
 from __future__ import annotations
 
-from collections import OrderedDict
-from hashlib import sha256
-from threading import Lock
 import logging
 import math
 import time
 import uuid
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 
 from qdrant_client.http import models as qmodels
 
@@ -20,8 +20,8 @@ from app.ai.qdrant_service import QdrantService
 from app.core.config import settings
 from app.repositories import chunk_repository, document_repository
 from app.schemas.chat import SearchRequest, SearchResponse, SearchResult
-from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 from app.services.redis_cache import LocalRedisCache, valid_vector, validated_candidates
+from app.services.storage_service import InvalidStoragePath, require_owned_document_path
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +59,12 @@ class RetrievalService:
             vector = self.embedding_service.embed_query(query)
             if redis_key and valid_vector(vector, BGE.dimension):
                 self._redis.put(redis_key, vector)
-        with self._embedding_lock:
-            self._embeddings[key] = (time.monotonic() + settings.query_cache_ttl_seconds, tuple(vector))
-            self._embeddings.move_to_end(key)
-            while len(self._embeddings) > limit:
-                self._embeddings.popitem(last=False)
+        if limit:
+            with self._embedding_lock:
+                self._embeddings[key] = (time.monotonic() + settings.query_cache_ttl_seconds, tuple(vector))
+                self._embeddings.move_to_end(key)
+                while len(self._embeddings) > limit:
+                    self._embeddings.popitem(last=False)
         return vector
 
 
@@ -127,7 +128,8 @@ class RetrievalService:
         candidates = None
         if self._redis and requested_id:
             redis_key = self._redis.key("candidates", [
-                user_id, BGE.version, BGE.collection, requested_id,
+                user_id, BGE.version, self.embedding_service.model_name,
+                self.qdrant_service.COLLECTION_NAME, requested_id,
                 authorized_generations[requested_id], vector_generations[requested_id],
                 request.query, request.page_numbers, request.top_k,
                 request.similarity_threshold,
@@ -136,8 +138,19 @@ class RetrievalService:
                                               authorized_generations,
                                               min(3 * request.top_k, 100),
                                               request.similarity_threshold)
-        cache_hit = candidates is not None
-        if candidates is None:
+        cache_hit = False
+        validation_ms = 0.0
+        if candidates is not None:
+            validation_start = time.perf_counter()
+            results, cache_hit = self._verified_results(
+                user_id, request, candidates, vector_generations, verify_all=True
+            )
+            validation_ms = (time.perf_counter() - validation_start) * 1000
+
+        embedding_start = time.perf_counter()
+        if not cache_hit:
+            # Stale evidence can hide viable candidates below the old cutoff.
+            # Refresh once with the same authorized search as an ordinary miss.
             query_vector = self._query_vector(user_id, request.query)
             embedding_done = time.perf_counter()
 
@@ -212,12 +225,26 @@ class RetrievalService:
                 ):
                     candidates.append((chunk_id, document_id, authorized_generations[document_id], point.score))
 
-            if redis_key and candidates:
+            results, complete = self._verified_results(
+                user_id, request, candidates, vector_generations, verify_all=bool(redis_key)
+            )
+            validation_ms += (time.perf_counter() - vectors_done) * 1000
+            if redis_key and complete and candidates and len(candidates) == len(search_response.points):
                 self._redis.put(redis_key, candidates)
         else:
-            embedding_done = vectors_done = time.perf_counter()
-        logger.info("retrieval.redis_candidates hit=%s", cache_hit)
+            embedding_done = vectors_done = embedding_start
+        if redis_key:
+            logger.info("retrieval.redis_candidates hit=%s", cache_hit)
 
+        finished = time.perf_counter()
+        logger.info(
+            "retrieval.timing scope_ms=%.1f embedding_ms=%.1f vectors_ms=%.1f validation_ms=%.1f results=%d",
+            (scope_done - start_time) * 1000, (embedding_done - embedding_start) * 1000,
+            (vectors_done - embedding_done) * 1000, validation_ms, len(results),
+        )
+        return SearchResponse(results=results, query_time_ms=(finished - start_time) * 1000)
+
+    def _verified_results(self, user_id, request, candidates, vector_generations, *, verify_all):
         try:
             rows = chunk_repository.get_chunks_by_ids(
                 list(dict.fromkeys(chunk_id for chunk_id, _, _, _ in candidates)), user_id
@@ -242,32 +269,21 @@ class RetrievalService:
                 or not (chunk.get("content_preview") or "").strip()
             ):
                 continue
-            results.append(SearchResult(
-                chunk_id=chunk_id,
-                document_id=document_id,
-                chunk_type=chunk["chunk_type"],
-                page_number=chunk.get("page_number"),
-                content=chunk["content_preview"],
-                relevance_score=score,
-                document_title=chunk["document"].get("title") or "Document",
-            ))
             seen.add(chunk_id)
-            if len(results) == request.top_k:
+            if len(results) < request.top_k:
+                results.append(SearchResult(
+                    chunk_id=chunk_id,
+                    document_id=document_id,
+                    chunk_type=chunk["chunk_type"],
+                    page_number=chunk.get("page_number"),
+                    content=chunk["content_preview"],
+                    relevance_score=score,
+                    document_title=chunk["document"].get("title") or "Document",
+                ))
+            if not verify_all and len(results) == request.top_k:
                 break
+        return results, len(seen) == len(candidates)
 
-        finished = time.perf_counter()
-        query_time_ms = (finished - start_time) * 1000
-        logger.info(
-            "retrieval.timing scope_ms=%.1f embedding_ms=%.1f vectors_ms=%.1f validation_ms=%.1f results=%d",
-            (scope_done - start_time) * 1000, (embedding_done - scope_done) * 1000,
-            (vectors_done - embedding_done) * 1000,
-            (finished - vectors_done) * 1000, len(results),
-        )
-
-        return SearchResponse(
-            results=results,
-            query_time_ms=query_time_ms
-        )
 
 # Singleton instance
 retrieval_service = RetrievalService()

@@ -1,6 +1,6 @@
-# Final evaluation · 9 December 2026
+# Benchmarks · local results and production freeze
 
-**49/49 answerable questions retrieved a reference page in the first three distinct pages. Five missed at rank one.** The local test issued all 56 queries against the shipping BGE encoder and a disposable Qdrant index. It measured retrieval within the selected document. Hosted Groq answers, real-user performance and hosted end-to-end reliability are unmeasured.
+**49/49 answerable questions retrieved a reference page in the first three distinct pages. Five missed at rank one.** The local test issued all 56 queries against the shipping BGE encoder and a disposable Qdrant index. It measured retrieval within the selected document. The retrieval and latency results below are the historical 9 December local measurements. The 10 December release preflight submitted zero hosted generation requests. Hosted answer quality, hosted generation performance and real-user reliability remain unmeasured. [Production preflight and regressions](FEATURE_FREEZE.md) · [Hosted protocol](HOSTED_EVALUATION.md)
 
 [Protocol, frozen commits and reproduction](EVALUATION.md) · [Per-query ranks and scores](../apps/api/benchmarks/results/final_local.json) · [HTTP and DOCX observations](../apps/api/benchmarks/results/final_components.json) · [Test cases and browser profiles](evidence/final-regression.json) · [SQL outcomes and latencies](evidence/final-sql.json)
 
@@ -60,7 +60,11 @@ Eight scripted interaction cycles per width used Edge and real production-built 
 
 The workflow test also asserted that enabling AI moved the composer by at most one CSS pixel in x and y at both widths. Field Core Web Vitals, mobile hardware behavior and an authenticated Render/Vercel cold start were outside the lab.
 
+![Local document stage timing, browser performance and regression counts](evidence/freeze-performance.png)
+
 ## Regression outcomes
+
+On the December 10 production source, a fixture-configured production build passed, all 21 browser checkpoints passed, and six Node checks passed. The browser run includes 17 earlier checkpoints and four recovery additions. The Node run includes the same three citation checks and three cold-read recovery checks. The historical API and SQL counts below are carried forward. [Fresh raw results](evidence/feature-freeze.json)
 
 ### Final handoff rerun
 
@@ -69,7 +73,7 @@ The workflow test also asserted that enabling AI moved the composer by at most o
 | API pytest, release defaults and fixture dependencies | 179 | 0 | 0 | 0 |
 | PGlite 0.6.1, committed migrations and six SQL suites | 6 | 0 | 0 | 0 |
 
-Three SSE and conversation tests now model an admitted BGE user. The admission test uses the current BGE worker-and-seat predicate. Two worker tests exercise BGE startup and child recovery with a synthetic encoder check. Existing tests still assert default denial. The collection test now seeds its own accounts and expects PostgreSQL SQLSTATE 42501. The new migration ports the API write restrictions into the clean-install sequence. The restoration test exercises direct Storage write denial, owner read access, service-role Storage writes and verified citation persistence. PGlite supplies fixture Auth and Storage schemas. Signed HTTP upload and hosted policy state were outside this rerun. The migration was exercised only on the disposable SQL instance. [API evidence](evidence/handoff-api.json) ? [SQL evidence](evidence/handoff-sql.json)
+Three SSE and conversation tests now model an admitted BGE user. The admission test uses the current BGE worker-and-seat predicate. Two worker tests exercise BGE startup and child recovery with a synthetic encoder check. Existing tests still assert default denial. The collection test now seeds its own accounts and expects PostgreSQL SQLSTATE 42501. The new migration ports the API write restrictions into the clean-install sequence. The restoration test exercises direct Storage write denial, owner read access, service-role Storage writes and verified citation persistence. PGlite supplies fixture Auth and Storage schemas. Signed HTTP upload and hosted policy state were outside this rerun. The migration was exercised only on the disposable SQL instance. [API evidence](evidence/handoff-api.json) · [SQL evidence](evidence/handoff-sql.json)
 
 ### Original evaluation baseline
 
@@ -93,7 +97,7 @@ The browser observed signup, simulated CAPTCHA failure/retry, fixture confirmati
 |---|---|
 | Groq generation | 0 hosted attempts. Provider TTFT, first verified answer, generation and end-to-end latency, token usage, tokens/s, rate limits, success/failure rates have no sample. |
 | Generated answers | 0 answers graded. Correctness, faithfulness, groundedness, relevancy, completeness, citation accuracy/coverage/page accuracy, unsupported claims, hallucinations, abstention and injection resistance have no denominator. Citation mapping and reference term overlap are measured separately. |
-| Hosted ingestion and reliability | Upload-to-Ready, actual queue wait, heartbeat availability, recovery time, cold workspace, authentication reliability and email delivery need a hosted or fully integrated deployment. The local suites cover transition logic and failures with controlled inputs. |
+| Hosted ingestion and reliability | Upload-to-Ready, actual queue wait, heartbeat availability, recovery time, authenticated cold-workspace timing, authentication reliability and email delivery remain unmeasured as distributions. The local suites cover transition logic and failures with controlled inputs. |
 | Context | Page relevance and top-ten expected-term coverage measured. Per-claim sufficiency of the final routed context and human-judged semantic relevance remain ungraded. |
 | Operations | Real-user vitals, sustained system throughput, SQL on production-sized tables, provider throttling incidence and production uptime unmeasured. |
 

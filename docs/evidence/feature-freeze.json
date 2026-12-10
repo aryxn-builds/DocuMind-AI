@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-10",
+  "timezone": "Asia/Kolkata",
+  "environment": "Production read-only preflight and isolated local regression checkout",
+  "github_main_at_preflight": "4ae95a7dbc0c10dd68e87a23256417794d9b2468",
+  "vercel": {
+    "commit": "4ae95a7dbc0c10dd68e87a23256417794d9b2468",
+    "deployment_id": "dpl_F6FWjihEKwZsxpqDdKQ2GLjHsxKF",
+    "state": "READY",
+    "public_http": 200
+  },
+  "render": {
+    "source_commit": "d03d642fcb214d511874c6c92ac7229e449e07e7",
+    "image_digest": "sha256:608b8ea3daf9c753ee37c442bcf6f88b1f53981d83ed1d5abf1418ad036bd74b",
+    "deploy_id": "dep-dccnv4avcj2c73cb3l4g",
+    "state": "live",
+    "automatic_deploy": false,
+    "liveness_observations": [
+      "client_timeout_35s",
+      200
+    ],
+    "supabase_readiness_http": 200,
+    "historical_scan": {
+      "critical": 0,
+      "high": 0,
+      "medium": 38,
+      "low": 31,
+      "unknown": 9,
+      "secret_findings": 0,
+      "configuration_findings": 0
+    }
+  },
+  "qdrant": {
+    "collection_profile": "BGE-small-en-v1.5, 384 dimensions",
+    "metadata_http": 200,
+    "status": "green"
+  },
+  "worker": {
+    "public_scope_heartbeat_fresh": true,
+    "admitted_seats": 3,
+    "seat_limit": 5
+  },
+  "groq_preflight": {
+    "active_model_and_shared_reservation_rows": 0,
+    "effective_hosted_limits": null,
+    "available_org_requests": null,
+    "available_org_tokens": null,
+    "available_account_requests": null,
+    "available_account_tokens": null
+  },
+  "hosted_evaluation": {
+    "target_questions": 50,
+    "status": "unmeasured",
+    "reason": [
+      "no_authorized_isolated_session",
+      "provider_and_account_headroom_unverified"
+    ],
+    "attempted_questions": 0,
+    "graded_answers": 0,
+    "metrics": null,
+    "attempts": []
+  },
+  "fresh_node_tests": {
+    "citation_navigation": {
+      "passed": 3,
+      "previously_counted": true
+    },
+    "cold_read_recovery": {
+      "passed": 3
+    }
+  },
+  "infrastructure_cost_inr": 0,
+  "frontend_build": {
+    "status": "passed",
+    "command": "npm run build",
+    "next": "16.5.0",
+    "fixture_dependencies": true,
+    "node": "24.14.1",
+    "nonblocking_warning": "Next.js middleware convention is deprecated"
+  },
+  "browser_fixture": {
+    "status": "passed",
+    "playwright": "1.65.2",
+    "viewport_widths_px": [
+      1366,
+      390
+    ],
+    "baseline_checkpoints": 17,
+    "passed": 21,
+    "new_checkpoints": 4,
+    "completed": [
+      "retired demo redirects home and dashboard requires authentication",
+      "signup blocks expiry and duplicate submission, preserves fields and retries with a fresh token",
+      "signup exact address, verification resend, confirmation, recovery and password reset with fixture email",
+      "login and transient CAPTCHA recovery at 1366px",
+      "upload-register-refresh-failure-retry-ready-terminal-polling",
+      "first-visit metadata, preview, history and permission retry at 1366px",
+      "pdf-preview-create-chat-stream-citation-refresh",
+      "conversation-switch-keeps-histories-separate",
+      "inference-revocation-refresh-and-quota-feedback",
+      "foreign-document-and-conversation-not-rendered",
+      "DOCX workspace opens without an automatic download at 1366px",
+      "delete, logout, stale session and two fixture accounts at 1366px",
+      "login and transient CAPTCHA recovery at 390px",
+      "upload-register-refresh-failure-retry-ready-terminal-polling",
+      "first-visit metadata, preview, history and permission retry at 390px",
+      "pdf-preview-create-chat-stream-citation-refresh",
+      "conversation-switch-keeps-histories-separate",
+      "inference-revocation-refresh-and-quota-feedback",
+      "foreign-document-and-conversation-not-rendered",
+      "DOCX workspace opens without an automatic download at 390px",
+      "delete, logout, stale session and two fixture accounts at 390px"
+    ],
+    "workspace_dashboard_fixture_visible_ms": {
+      "1366": [
+        334,
+        341
+      ],
+      "390": [
+        328,
+        325
+      ]
+    },
+    "edge": "158.0.4370.61"
+  }
+}

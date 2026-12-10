@@ -1,0 +1,38 @@
+name: Render Backend Health Check
+
+# One lightweight liveness probe per scheduled run. No secrets, writes,
+# deployments, or LLM calls. Daytime/evening only because Render free
+# instance hours are shared with other services in this workspace.
+on:
+  schedule:
+    # 09:33–23:28 IST (04:03–17:58 UTC), every five minutes.
+    - cron: "3-58/5 4-17 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/render-health-check.yml"
+
+permissions: {}
+
+concurrency:
+  group: render-health-check
+  cancel-in-progress: false
+
+jobs:
+  health-check:
+    if: github.repository == 'aryxn-builds/DocuMind-AI' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check backend liveness
+        shell: bash
+        run: |
+          set -euo pipefail
+          response="$(mktemp)"
+          trap 'rm -f "$response"' EXIT
+          curl --fail --silent --show-error --connect-timeout 15 --max-time 120 \
+            --output "$response" --write-out 'HTTP %{http_code}; elapsed %{time_total}s\n' \
+            https://documind-api-secure.onrender.com/health
+          jq -e '.status == "ok"' "$response" >/dev/null
+          echo "FastAPI liveness confirmed."

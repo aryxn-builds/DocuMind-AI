@@ -6,5 +6,5 @@
       "docs/final-evaluation": false
     }
   },
-  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Merge docs [skip vercel]' && git diff --quiet 4ae95a7dbc0c10dd68e87a23256417794d9b2468 HEAD -- :/ :!/README.md :!/docs/ :!/apps/api/benchmarks/plot_final.py :!/vercel.json :!/apps/web/vercel.json || exit 1"
+  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Render monitor [skip vercel]' && git diff --quiet db5bffc9c3661157e4f3b3a16580b4a02618dc79 HEAD -- :/ :!/.github/workflows/render-health-check.yml :!/vercel.json :!/apps/web/vercel.json || exit 1"
 }

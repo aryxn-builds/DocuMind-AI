@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.repositories import chunk_repository, document_repository
 from app.schemas.chat import SearchRequest, SearchResponse, SearchResult
 from app.services.storage_service import InvalidStoragePath, require_owned_document_path
+from app.services.redis_cache import LocalRedisCache, valid_vector, validated_candidates
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +36,14 @@ class RetrievalService:
         self.embedding_service = configured_embeddings() if self.local_embeddings else EmbeddingService()
         self._embeddings: OrderedDict[tuple[str, str, bytes], tuple[float, tuple[float, ...]]] = OrderedDict()
         self._embedding_lock = Lock()
+        self._redis = (LocalRedisCache.connect(settings.redis_cache_url,
+                       settings.redis_cache_signing_secret, settings.redis_cache_ttl_seconds)
+                       if self.local_embeddings else None)
 
     def _query_vector(self, user_id: str, query: str) -> list[float]:
         limit = settings.query_cache_entries
-        if not limit:
+        if not limit and not self._redis:
             return self.embedding_service.embed_query(query)
-
         key = (user_id, self.embedding_service.model_name, sha256(query.encode()).digest())
         now = time.monotonic()
         with self._embedding_lock:
@@ -49,7 +52,13 @@ class RetrievalService:
                 self._embeddings[key] = cached
                 return list(cached[1])
 
-        vector = self.embedding_service.embed_query(query)
+        redis_key = (self._redis.key('embedding', [user_id, BGE.version, self.embedding_service.model_name, query])
+                     if self._redis else None)
+        vector = self._redis.get(redis_key) if redis_key else None
+        if not valid_vector(vector, BGE.dimension):
+            vector = self.embedding_service.embed_query(query)
+            if redis_key and valid_vector(vector, BGE.dimension):
+                self._redis.put(redis_key, vector)
         with self._embedding_lock:
             self._embeddings[key] = (time.monotonic() + settings.query_cache_ttl_seconds, tuple(vector))
             self._embeddings.move_to_end(key)
@@ -112,79 +121,102 @@ class RetrievalService:
             return SearchResponse(results=results, query_time_ms=(time.perf_counter() - start_time) * 1000)
 
         scope_done = time.perf_counter()
-        query_vector = self._query_vector(user_id, request.query)
-        embedding_done = time.perf_counter()
+        # Only cache single-document BGE retrieval. Scope is authoritative and
+        # includes both source and index generations, query, filters and model.
+        redis_key = None
+        candidates = None
+        if self._redis and requested_id:
+            redis_key = self._redis.key("candidates", [
+                user_id, BGE.version, BGE.collection, requested_id,
+                authorized_generations[requested_id], vector_generations[requested_id],
+                request.query, request.page_numbers, request.top_k,
+                request.similarity_threshold,
+            ])
+            candidates = validated_candidates(self._redis.get(redis_key),
+                                              authorized_generations,
+                                              min(3 * request.top_k, 100),
+                                              request.similarity_threshold)
+        cache_hit = candidates is not None
+        if candidates is None:
+            query_vector = self._query_vector(user_id, request.query)
+            embedding_done = time.perf_counter()
 
-        # 2. Build filters
-        # MUST include user_id to enforce isolation
-        must_conditions = [
-            qmodels.FieldCondition(
-                key="user_id",
-                match=qmodels.MatchValue(value=user_id)
-            ),
-            qmodels.FieldCondition(
-                key="document_id",
-                match=qmodels.MatchAny(any=list(authorized_generations)),
-            ),
-        ]
-
-        if request.page_numbers:
-            must_conditions.append(
+            # 2. Build filters
+            # MUST include user_id to enforce isolation
+            must_conditions = [
                 qmodels.FieldCondition(
-                    key="page_number",
-                    match=qmodels.MatchAny(any=request.page_numbers)
+                    key="user_id",
+                    match=qmodels.MatchValue(value=user_id)
+                ),
+                qmodels.FieldCondition(
+                    key="document_id",
+                    match=qmodels.MatchAny(any=list(authorized_generations)),
+                ),
+            ]
+
+            if request.page_numbers:
+                must_conditions.append(
+                    qmodels.FieldCondition(
+                        key="page_number",
+                        match=qmodels.MatchAny(any=request.page_numbers)
+                    )
                 )
+
+            if self.local_embeddings:
+                # Bind each selected document to its own published generation before ranking.
+                must_conditions.append(qmodels.Filter(should=[
+                    qmodels.Filter(must=[
+                        qmodels.FieldCondition(key="document_id", match=qmodels.MatchValue(value=doc)),
+                        qmodels.FieldCondition(key="ingestion_generation", match=qmodels.MatchValue(value=generation)),
+                    ]) for doc, generation in vector_generations.items()
+                ]))
+
+            search_filter = qmodels.Filter(must=must_conditions)
+
+            # 3. Search Qdrant
+            self.qdrant_service._initialize()
+            if not self.qdrant_service.client:
+                raise RuntimeError("Qdrant client is not available")
+
+            search_response = self.qdrant_service.client.query_points(
+                collection_name=self.qdrant_service.COLLECTION_NAME,
+                query=query_vector,
+                query_filter=search_filter,
+                limit=min(3 * request.top_k, 100),
+                score_threshold=request.similarity_threshold,
+                with_payload=True
             )
 
-        if self.local_embeddings:
-            # Bind each selected document to its own published generation before ranking.
-            must_conditions.append(qmodels.Filter(should=[
-                qmodels.Filter(must=[
-                    qmodels.FieldCondition(key="document_id", match=qmodels.MatchValue(value=doc)),
-                    qmodels.FieldCondition(key="ingestion_generation", match=qmodels.MatchValue(value=generation)),
-                ]) for doc, generation in vector_generations.items()
-            ]))
+            vectors_done = time.perf_counter()
 
-        search_filter = qmodels.Filter(must=must_conditions)
+            # The index proposes identities and scores. All returned metadata and
+            # content come from the authoritative database.
+            candidates = []
+            for point in search_response.points:
+                payload = point.payload or {}
+                try:
+                    point_id = str(uuid.UUID(str(point.id)))
+                    chunk_id = str(uuid.UUID(str(payload.get("chunk_id"))))
+                    document_id = str(uuid.UUID(str(payload.get("document_id"))))
+                except ValueError:
+                    continue
+                vector_generation = vector_generations.get(document_id)
+                expected_id = (bge_point_id(vector_generation, chunk_id) if self.local_embeddings and vector_generation
+                               else chunk_id)
+                if (
+                    point_id == expected_id
+                    and payload.get("user_id") == user_id
+                    and document_id in authorized_generations
+                    and payload.get("ingestion_generation") == vector_generation
+                    and math.isfinite(point.score)
+                ):
+                    candidates.append((chunk_id, document_id, authorized_generations[document_id], point.score))
 
-        # 3. Search Qdrant
-        self.qdrant_service._initialize()
-        if not self.qdrant_service.client:
-            raise RuntimeError("Qdrant client is not available")
-
-        search_response = self.qdrant_service.client.query_points(
-            collection_name=self.qdrant_service.COLLECTION_NAME,
-            query=query_vector,
-            query_filter=search_filter,
-            limit=min(3 * request.top_k, 100),
-            score_threshold=request.similarity_threshold,
-            with_payload=True
-        )
-
-        vectors_done = time.perf_counter()
-
-        # The index proposes identities and scores. All returned metadata and
-        # content come from the authoritative database.
-        candidates = []
-        for point in search_response.points:
-            payload = point.payload or {}
-            try:
-                point_id = str(uuid.UUID(str(point.id)))
-                chunk_id = str(uuid.UUID(str(payload.get("chunk_id"))))
-                document_id = str(uuid.UUID(str(payload.get("document_id"))))
-            except ValueError:
-                continue
-            vector_generation = vector_generations.get(document_id)
-            expected_id = (bge_point_id(vector_generation, chunk_id) if self.local_embeddings and vector_generation
-                           else chunk_id)
-            if (
-                point_id == expected_id
-                and payload.get("user_id") == user_id
-                and document_id in authorized_generations
-                and payload.get("ingestion_generation") == vector_generation
-                and math.isfinite(point.score)
-            ):
-                candidates.append((chunk_id, document_id, authorized_generations[document_id], point.score))
+            if redis_key and candidates:
+                self._redis.put(redis_key, candidates)
+        else:
+            embedding_done = vectors_done = time.perf_counter()
+        logger.info("retrieval.redis_candidates hit=%s", cache_hit)
 
         try:
             rows = chunk_repository.get_chunks_by_ids(

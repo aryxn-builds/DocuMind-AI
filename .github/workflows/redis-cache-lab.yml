@@ -1,0 +1,35 @@
+name: Redis cache lab
+on:
+  push:
+    branches: [feature/redis-cache-lab]
+permissions:
+  contents: read
+jobs:
+  local-redis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DOCUMIND_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d5c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest redis==8.2.0
+      - run: python -m compileall -q app/services/redis_cache.py app/services/retrieval_service.py app/core/config.py
+      - run: python -m pytest --noconftest -q tests/services/test_redis_cache.py

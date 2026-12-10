@@ -103,3 +103,11 @@ I evaluated retrieval against physical page labels on 20 synthetic PDFs. Hit@3 w
 | Additional infrastructure cost | ₹0 | Existing free-tier services and operator hardware |
 
 [Full performance tables and browser results](BENCHMARK_REPORT.md) · [Per-query raw evidence](../apps/api/benchmarks/results/final_local.json) · [Hosted preflight](FEATURE_FREEZE.md)
+
+## Redis cache qualification (10 December 2026)
+
+Rejecting stale evidence protects citations, and a fresh search restores candidate coverage when a cached list is incomplete. The cache now refreshes on that condition, writes only fully validated candidates, and briefly bypasses Redis after an I/O failure. The test suite passed 198 cases on disposable Linux services. The benchmark reproduced historical page metrics and matched ordered candidates and evidence in 2,080 comparisons.
+
+The mixed 160-request run at concurrency 1 avoided 112 Qdrant searches. Median retrieval fell from 4.98 to 3.31 ms, while p95 rose from 12.07 to 13.89 ms. The cold 56-query median rose from 10.65 to 11.74 ms. The restarted worker avoided eight embeddings and 40 Qdrant searches over 40 requests. Repeated-query gains and restart reuse describe the local lab. Published-generation checks provide immediate logical invalidation, while the stored bytes age out through TTL.
+
+Hosted production received a **NO-GO**. Free-tier runtime memory and network latency still need target-specific measurement, and derived-data retention requires a separate decision. Roll back by unsetting the Redis URL and restarting the API. The phase added ₹0 in infrastructure cost. [Qualification report and 15 interview questions](REDIS_CACHE_BENCHMARK.md)

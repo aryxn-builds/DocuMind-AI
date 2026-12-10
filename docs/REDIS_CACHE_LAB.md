@@ -11,7 +11,11 @@ the internet). Install `redis==8.2.0` into the API virtual environment and set
 `REDIS_CACHE_URL=redis://127.0.0.1:6379/0`, a random
 `REDIS_CACHE_SIGNING_SECRET` of at least 32 bytes, and optional
 `REDIS_CACHE_TTL_SECONDS=300`. Never commit a secret. Unset the URL to disable.
-The existing production dependency list and configuration are unchanged.
+The existing production dependency list is unchanged. Use a disposable,
+memory-bounded instance with persistence disabled for the lab. The qualification
+server uses a 16 MiB cap and allkeys-LRU eviction. The cache reuses a nonblocking
+pool of 16 connections, with 150 ms connect and read timeouts and no retries.
+An I/O failure pauses Redis attempts in that API process for one second.
 
 Each candidate key includes tenant, exact query, embedding profile, collection,
 document and both generations, filters, k and threshold. Ownership and readiness
@@ -21,10 +25,10 @@ via TTL (not immediate physical deletion). The embedding cache is tenant-scoped
 and expires independently. Signed values cannot be replayed under another key.
 Cache failures fall back to normal retrieval. Overview queries bypass candidates.
 
-CI tests the cache primitive and real Redis TTL/cross-client behavior. This is
-not yet a full RAG performance qualification. Before merging, add pipeline
-regression tests (hit/miss parity, page filters, owner isolation, generation
-changes, deletion, failure) and benchmark the existing LRU baseline against L2
-with cold/warm/mixed workloads. Measure hit ratio, Qdrant calls, p50/p95,
-throughput, memory and errors; report regressions honestly. No hosted deployment
-or resume performance claims until qualified.
+When a cached candidate fails authoritative validation, retrieval runs a fresh
+scoped Qdrant search. Cache entries are written only after the complete candidate
+set passes validation. Cache URL options and fragments are rejected to preserve
+the configured socket and pool limits.
+
+The [qualification report](REDIS_CACHE_BENCHMARK.md) records the real-service
+tests, A/B/C benchmark, rollback and hosted **NO-GO** decision.

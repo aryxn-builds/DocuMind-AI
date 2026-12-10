@@ -29,7 +29,6 @@ from app.services.redis_cache import (
     SOCKET_TIMEOUT,
     LocalRedisCache,
 )
-from benchmarks.redis_lab_support import LabRedis
 
 
 @pytest.fixture
@@ -40,6 +39,8 @@ def managed_redis(tmp_path):
         pytest.skip(
             "A dedicated Redis process or container is required for lifecycle and memory tests"
         )
+    from benchmarks.redis_lab_support import LabRedis
+
     with LabRedis(tmp_path, executable=executable, image=image) as server:
         yield server
 

@@ -19,6 +19,7 @@ from app.core.config import settings
 import uuid
 
 from app.ai.adapters.base import BaseAdapter
+from app.ai.local_ocr import OcrBudget, extract_scanned_page
 from app.ai.models import BlockType, BoundingBox, DocumentBlock, NormalizedDocument
 
 logger = logging.getLogger(__name__)
@@ -75,12 +76,36 @@ class PdfAdapter(BaseAdapter):
 
             heading_threshold = median_font_size * self.HEADING_SCALE_THRESHOLD
 
+            # The existing worker deadline also bounds the in-process OCR engine.
+            ocr_budget = OcrBudget() if settings.embedding_provider == 'bge' and settings.local_ocr_enabled else None
+            ocr_pages = []
             for page_num, page in enumerate(doc, start=1):
                 page_rect = page.rect  # page dimensions for bbox normalisation
                 page_w = page_rect.width or 1.0
                 page_h = page_rect.height or 1.0
 
                 raw_blocks = page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]
+
+                # Keep native extraction unchanged. Only a page with no native
+                # non-whitespace text takes the OCR path. Mixed text/image areas
+                # on a single page are deliberately not reconstructed here.
+                if ocr_budget is not None and not any(
+                    span.get("text", "").strip()
+                    for block in raw_blocks if block.get("type") == 0
+                    for line in block.get("lines", [])
+                    for span in line.get("spans", [])
+                ):
+                    text_parts = extract_scanned_page(page, ocr_budget)
+                    for part in text_parts:
+                        blocks.append(DocumentBlock(
+                            block_id=str(uuid.uuid4()),
+                            block_type=BlockType.TEXT,
+                            content=part,
+                            page_number=page_num,
+                            metadata={"extraction": "local_ocr"},
+                        ))
+                    ocr_pages.append(page_num)
+                    continue
 
                 for raw_block in raw_blocks:
                     btype = raw_block.get("type", 0)
@@ -169,5 +194,7 @@ class PdfAdapter(BaseAdapter):
             page_count=page_count,
             title=self.title,
             blocks=blocks,
-            processing_metadata={"adapter": "PdfAdapter"},
+            processing_metadata={"adapter": "PdfAdapter", **(
+                {"local_ocr_pages": ocr_pages, "local_ocr_language": "eng"} if ocr_pages else {}
+            )},
         )

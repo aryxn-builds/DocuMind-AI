@@ -152,6 +152,13 @@ class Settings(BaseSettings):
     bge_artifact_dir: str = "/opt/bge"
     bge_allow_uploads: bool = False
     bge_allow_chat: bool = False
+    # Experimental worker-only CPU OCR. Off by default.
+    local_ocr_enabled: bool = False
+    local_ocr_tessdata_dir: str = ""
+    local_ocr_dpi: int = Field(default=200, ge=100, le=300)
+    local_ocr_max_pages: int = Field(default=10, ge=1, le=20)
+    local_ocr_max_pixels: int = Field(default=8_000_000, ge=100_000, le=12_000_000)
+    local_ocr_budget_seconds: int = Field(default=90, ge=5, le=180)
     groq_document_scope: Literal["disabled", "synthetic_canary", "authorized_documents"] = "disabled"
 
     concurrent_processing_limit: int = Field(default=1, ge=1, le=4)

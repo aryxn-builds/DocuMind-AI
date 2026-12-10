@@ -2,9 +2,9 @@
 
 Ask questions about a private PDF or DOCX and follow the answer back to its evidence. DocuMind pairs a document viewer with a persistent chat workspace. Each answer is scoped to a selected document, and PDF citations open the physical source page.
 
-[Live application](https://documind-ai-alpha-six.vercel.app) · [Repository](https://github.com/aryxn-builds/DocuMind-AI) · [Benchmark report](docs/BENCHMARK_REPORT.md) · [Evaluation methodology](docs/EVALUATION.md)
+[Live application](https://documind-ai-alpha-six.vercel.app) · [Repository](https://github.com/aryxn-builds/DocuMind-AI) · [Benchmark report](docs/BENCHMARK_REPORT.md) · [Evaluation methodology](docs/EVALUATION.md) · [Feature freeze](docs/FEATURE_FREEZE.md)
 
-**Portfolio result.** The release encoder and a local Qdrant index processed 20 synthetic PDFs into 228 chunks. Across 49 answerable questions, a reference page appeared first for 44 and within the first three distinct pages for all 49. Warm query encoding took 10.31 ms at the median. The evaluation includes seven additional ambiguous or unanswerable questions. Fresh Groq answer quality is unmeasured.
+**Portfolio result.** The release encoder and a local Qdrant index processed 20 synthetic PDFs into 228 chunks. Across 49 answerable questions, a reference page appeared first for 44 and within the first three distinct pages for all 49. Warm query encoding took 10.31 ms at the median. The evaluation includes seven additional ambiguous or unanswerable questions. **Feature-frozen.** Vercel and Render were verified live on 10 December 2026. Hosted generation quality is unmeasured.
 
 ![Desktop document workspace showing the synthetic Harbor Garden PDF, chat history, answer and page citation](docs/evidence/workspace-1366.png)
 
@@ -77,16 +77,23 @@ Business routes below use `/api/v1` and require a bearer token. Root liveness an
 | Corpus and split | 209 PDF pages, 228 chunks, 50 previously published queries and 6 new held-out queries |
 | Page Recall@1 / @3 / @5 / @10 | 85.81% / 97.22% / 98.42% / 98.89% across 49 answerable queries |
 | Page Precision@1 / @3 / @5 / @10 | 89.80% / 35.37% / 22.45% / 12.24%, fixed k denominator |
+| Page Hit@3 | 49/49 answerable questions |
 | Ranking | MRR@10 0.9490, nDCG@10 0.9598 |
 | Warm embedding / local vector search | Median 10.31 / 5.04 ms, 56 queries |
 | Document processing | 20/20 PDFs indexed and verified. Median parse / chunk / encode / write 10.41 / 0.12 / 530.25 / 5.29 ms. Separate DOCX component smoke passed. |
 | Browser lab | Median dashboard-to-enabled-composer 405 ms at 1,366 px and 449 ms at 390 px, eight cycles each |
-| Regression suites | API defaults 179 passed. Isolated SQL 6 passed. Baseline browser fixture 17 checkpoints and citation navigation 3 passed. |
+| Regression suites | API defaults 179 passed. Isolated SQL 6 passed. 21 desktop/mobile browser fixture checkpoints passed. Citation navigation and cold-read recovery each passed three checks. |
 | Answer quality and service performance | 0 hosted answers graded. Hosted TTFT, answer faithfulness, abstention, upload-to-Ready and uptime unmeasured. |
 
 ![Page precision and recall, and latency distributions for local query encoding and vector search](docs/evidence/final-evaluation.png)
 
+![Local document stages, frontend timings and regression results](docs/evidence/freeze-performance.png)
+
 The detailed tables include latency distributions, API concurrency, SQL, memory, cold encoder startup, browser timings, category splits and individual failures. The follow-up verified the API-only document and Storage write boundary from committed migrations in isolated PostgreSQL/WASM. Earlier Gemini and document-hit benchmarks have different contracts. [Detailed results](docs/BENCHMARK_REPORT.md) · [Per-query evidence](apps/api/benchmarks/results/final_local.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
+
+## Release and recovery
+
+Vercel serves the Next.js frontend. Render runs a pinned FastAPI image, and the Windows worker runs independently. The deployed API tree matches the GitHub release. Recovery added first-visit handling for metadata, preview, consent and history, plus a readiness check before document mutations. The local regression and hosted preflight records describe the evidence for each path. [Release qualification](docs/FEATURE_FREEZE.md) · [Hosted evaluation protocol](docs/HOSTED_EVALUATION.md)
 
 ## Local setup
 
@@ -120,7 +127,7 @@ Select `bge` and `dedicated_worker` for the BGE worker profile. The release requ
 
 ## Operating limits and repository guide
 
-**The operator-hosted ingestion worker must be online.** Uploads pause when its heartbeat expires. The release admission migration caps verified seats at five. Provider requests, tokens, streams and storage are bounded. A free-tier API can require a cold start. Mail delivery depends on SMTP, CAPTCHA and rate limits. The hosted parser supports native PDF and DOCX text. Scanned pages requiring OCR are outside its scope.
+**The ingestion worker runs on the operator’s Windows machine.** Startup at operator sign-in and bounded crash recovery are configured. Uploads pause when its heartbeat expires. Public admission is capped at five accounts. Groq and SMTP are rate limited. Render free-tier cold starts can delay the workspace. Read-only workspace requests have cancellable recovery for up to 150 seconds. Native-text PDF and DOCX are supported. OCR-dependent scans are outside the parser?s scope. The clean-install API write-boundary migration remains unapplied in production, where recovery reported existing restrictive policies. Recovery preserved the 93 historical pending-upload records. [Production verification and recovery evidence](docs/FEATURE_FREEZE.md)
 
 | Directory | Contents |
 |---|---|

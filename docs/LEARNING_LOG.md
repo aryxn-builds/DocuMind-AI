@@ -1,37 +1,105 @@
 # Portfolio handoff · DocuMind AI
 
-**Project description.** DocuMind AI is a private document-question-answering application built with FastAPI, Next.js, Supabase, BGE, Qdrant and Groq. A durable worker indexes native PDF and DOCX text. Users authorize inference, receive verified citation references and can reopen saved answers alongside the source document.
+## Résumé bullets
 
-## Three résumé bullets
+### AI/ML Engineer
 
-- Built and evaluated a page-aware RAG pipeline using BGE and Qdrant, retrieving a reference page in the top three for 49/49 answerable questions across a 20-PDF synthetic corpus.
-- Benchmarked a CPU document-ingestion pipeline on 209 PDF pages and 228 chunks, measuring median local parse, embedding and vector-write times of 10.41, 530.25 and 5.29 ms per document.
-- Validated document chat, consent revocation, citations and history persistence across 17 browser-fixture checkpoints at desktop and mobile widths, measuring median workspace-to-composer opening times of 405 and 449 ms from the dashboard.
+- Evaluated BGE and Qdrant page retrieval on 56 synthetic questions across 20 PDFs, achieving 49/49 Hit@3 and 97.22% Recall@3 on answerable questions.
+- Benchmarked CPU preprocessing on 209 PDF pages and 228 chunks, measuring median parse, embedding and local vector-write times of 10.41, 530.25 and 5.29 ms per document.
+- Implemented checksum-pinned 384-dimensional embeddings and versioned vector publication, then verified all 20 synthetic PDF indexes and a DOCX cleanup that left zero residual points.
 
-## Five alternatives
+### GenAI/LLM Engineer
 
-- Evaluated 56 document questions, including six new held-out prompts, and reported page-level MRR@10 of 0.949 and nDCG@10 of 0.960 on the 49 answerable cases.
-- Measured 10.31 ms median query embedding and 5.04 ms median filtered vector search over 56 local queries using a checksum-pinned BGE CPU encoder and in-memory Qdrant.
-- Qualified 20/20 synthetic PDF indexes using generation verification and exercised a DOCX parse-to-index-to-delete cycle that left zero residual vectors.
-- Profiled 16 scripted desktop and mobile browser cycles, measuring median cached conversation-switch times of 20.1 and 23.3 ms with fixture services.
-- Updated six stale FastAPI test assumptions for BGE admission and worker startup, then verified all 179 API cases under release defaults with synthetic dependencies.
+- Built and evaluated document-scoped RAG with page-conditioned retrieval, reporting MRR@10 of 0.9490 and nDCG@10 of 0.9598 across 49 answerable questions.
+- Designed a Groq generation path that honors revocable consent, reserves model and account budgets, and validates and persists physical-page citations before streaming readable content.
+- Audited 56 retrieval cases, including six held-out questions and seven without a unique positive page label, and documented rank-one failures, evidence coverage and the boundary between page relevance and factual support.
 
-The [metrics table and failure analysis](BENCHMARK_REPORT.md) and [per-query records](../apps/api/benchmarks/results/final_local.json) support these bullets. All measurements above are local.
+### Full Stack AI Engineer
 
-## Interview discussion
+- Shipped a Next.js and FastAPI document workspace with Supabase authentication, private storage, durable processing and persistent citation-linked chat. Verified 179 API tests and six isolated SQL suites.
+- Profiled scripted dashboard-to-composer workflows at 1,366 px and 390 px, measuring local medians of 405 ms and 449 ms across eight cycles per width.
+- Implemented cancellable, read-only recovery for Render cold starts with a 150-second budget and verified retry, cancellation and write-safety behavior in three focused tests.
 
-**Why keep a separate worker?** Upload registration can return once the object and durable job exist. The worker can restart independently. A lease makes abandoned work reclaimable. The generation and attempt checks fence late workers, so a stale attempt cannot publish a partial replacement. The cost is operational dependence on an operator-hosted process. A stale heartbeat closes upload admission.
+Metrics refer to the isolated lab and published qualification records. The hosted deployment supports generation. Hosted quality and latency remain unmeasured. [Benchmark report](BENCHMARK_REPORT.md) · [Release qualification](FEATURE_FREEZE.md)
 
-**Why embed locally?** The worker and query service use the same pinned BGE tokenizer and encoder. This avoids remote embedding quotas, keeps excerpts local until authorized generation and makes the benchmark repeatable. It consumes process memory and adds startup cost. The separate cold-process test took 1.98 seconds for imports, loading and first encode.
+## 50-word project description
 
-**How do citations survive refresh and index changes?** The application ties the conversation to an authorized document. Vector hits point back to canonical chunks with page evidence. The service validates labels and persists the answer and citations before emitting answer content. The browser resolves a physical PDF page against the active document. This design adds time before the first readable answer. Verifying a label's provenance leaves factual entailment as a separate evaluation question.
+DocuMind AI turns private PDFs and DOCX files into a searchable workspace with persistent chat and clickable PDF citations. A durable worker indexes native text with BGE and Qdrant. FastAPI enforces ownership, consent and quotas before Groq generation. In local evaluation, all 49 answerable questions retrieved a top-three reference page.
 
-**How is tenant isolation tested?** The API tests cover owner mismatch, unbound/foreign conversations and generation visibility. A two-account browser fixture also checks that foreign content stays hidden. SQL tests exercise reservations and publication directly. The baseline exposed a missing restriction on direct Storage writes. After adding the API boundary to the committed migration sequence, all six isolated SQL suites passed, including owner reads, write denials and service-role writes. Hosted policy state remains unverified.
+## 100-word portfolio description
 
-**Why do Hit@3 and Recall@3 differ?** The multi-page calculation needs two pages, and the pharmacokinetics fixture repeats its answer across 22 pages. Any single relevant page earns a hit. Recall counts the fraction of relevant pages returned. Production routes, context selection and answer generation introduce additional failure modes after page retrieval.
+DocuMind AI helps users verify answers against their private PDFs and DOCX files. The Next.js workspace pairs a document viewer with persistent conversations. FastAPI validates identity and ownership, then queues uploads in PostgreSQL. A Windows worker extracts text, creates BGE embeddings and publishes a verified Qdrant generation. Document-scoped retrieval supplies page evidence to Groq after the user grants inference consent. Verified citation references are stored with each answer, and selecting one opens the corresponding PDF page. In a local synthetic benchmark, all 49 answerable questions found a reference page within the top three. Hosted generation quality and latency remain unmeasured.
 
-**What would justify a performance improvement claim?** Repeat the baseline and candidate on identical PDFs, chunking, query split, ranking unit, hardware, runtime, warm-up and concurrency. Carry all failures into the denominator. The historical document-level study used different passage construction and the older provider study used a different encoder. Neither supplies a matched before/after comparison.
+## 30-second explanation
 
-## Handoff and rollback
+I built DocuMind AI to make answers from private documents easier to verify. You upload a PDF or DOCX, and a durable worker indexes its text with BGE and Qdrant. After you authorize inference, the app uses Groq to answer from the selected document and links you to the source page. In a local test across 20 synthetic PDFs, all 49 answerable questions found a reference page in the top three. I measured retrieval separately from answer quality.
 
-The evaluation entry point now rebuilds a disposable local index from the committed corpus. The application runtime remains at the supplied release. The forward migration adds restrictive policies alongside any existing release policies. Reverting the Git change stops future installs from applying it. On a disposable database, remove only the new documind_api_boundary policies to reverse it. A production policy change requires independent approval and verification.
+## Two-minute technical explanation
+
+The production frontend is Next.js on Vercel, with FastAPI on Render and Supabase for identity, PostgreSQL and private Storage. The API authorizes an upload and issues a signed URL. Registering the uploaded file creates a durable job. A Windows worker claims the job under a lease, extracts native text and embeds page-aware chunks with a checksum-pinned BGE ONNX model. It writes the vectors into a staged generation and publishes only after verification. A stale attempt cannot make a partial index visible.
+
+On a chat request, FastAPI checks the bearer token, document ownership, published generation and inference consent. The retrieval path embeds the query, searches an owner- and document-scoped Qdrant collection, and resolves candidates back to canonical chunks. The gateway reserves usage before calling Groq. The service buffers the draft, validates citation labels, optionally repairs them within budget and saves the answer and citations before displaying content. That delays the first readable token but makes reloads and page navigation reliable.
+
+I evaluated retrieval against physical page labels on 20 synthetic PDFs. Hit@3 was 49 of 49 and Recall@3 was 97.22 percent, because several questions had more than one relevant page. In the local lab, query encoding and vector search took medians of 10.31 and 5.04 milliseconds. Separately, fixture-based browser checks covered consent, history and page navigation. Those measurements establish local retrieval and regression results. The freeze recorded zero hosted generation attempts, so hosted answer quality and latency remain unmeasured.
+
+## Architecture and trade-offs
+
+1. **Identity and files.** Supabase issues sessions and stores private objects. JWT verification at the API gates business routes. RLS and server-side owner predicates protect SQL rows. Short-lived signed transfers avoid routing entire documents through the API. Paths and ownership are rechecked before signing.
+2. **Durable ingestion.** Registration and durable job state decouple uploads from processing. Leases allow reclaim after a crash. Fenced publication keeps partial generations out of retrieval. The CPU worker shares the encoder profile with the API, avoids a remote embedding bill and depends on the operator host staying online.
+3. **Retrieval.** Explicit page routes and broad overview sampling complement semantic ranking. Queries are scoped to the active document and generation. The service resolves vector candidates to authorized canonical evidence before constructing context. This reduces stale-index and tenant-isolation risks at the cost of extra checks and a narrower search scope.
+4. **Generation and citations.** Consent is revocable and the quota ledger reserves per-model and per-user capacity. The answer is buffered for validation and storage. PDF navigation uses one-based physical pages. DOCX opens in the chat workspace without forcing a file download. Evidence provenance and factual entailment require distinct checks.
+5. **Operations.** Upload admission closes when the independent worker heartbeat expires. Workspace GET retries absorb transient Render failures within a cancellable 150-second budget. Mutation requests wait on readiness where applicable and use the normal authenticated path. The free-tier deployment limits seat count, SMTP and inference capacity. [Architecture](../README.md#architecture) · [Operational limits](FEATURE_FREEZE.md)
+
+## 25 technical interview questions and answers
+
+| # | Question | Answer |
+|---:|---|---|
+| 1 | What problem does DocuMind solve? | It lets users check document answers against source pages inside a persistent private workspace. |
+| 2 | Why issue a signed upload URL? | It lets the client transfer bytes directly to private Storage after the API authorizes a canonical object path. |
+| 3 | What makes ingestion durable? | PostgreSQL stores job state and leases, so a worker restart does not erase queued work. |
+| 4 | What if a worker crashes mid-index? | The lease permits a later attempt to reclaim the job. A failed or incomplete generation stays staged. |
+| 5 | What fences a late worker? | Attempt identity and generation checks protect publication from a stale attempt. |
+| 6 | How does a worker outage appear to the user? | Upload admission closes after the public-scope heartbeat expires. |
+| 7 | Why use local BGE inference? | The pinned CPU encoder avoids external embedding quota and ensures ingestion and query embeddings share a model contract. It adds process startup and memory costs. |
+| 8 | Why checksum model artifacts? | It detects incompatible or changed weights and tokenization data before indexing. |
+| 9 | How do chunks retain citation provenance? | PDF extraction records physical pages and the chunker flushes at page boundaries. |
+| 10 | Why have multiple retrieval routes? | Explicit pages constrain the candidates, overviews need representative coverage, and specific questions benefit from semantic similarity. |
+| 11 | How do you isolate tenants in the vector index? | Scope retrieval by owner, document and published generation, then verify candidates against the canonical chunk store. |
+| 12 | Why have Postgres as well as Qdrant? | Postgres stores canonical state and relationships. Qdrant provides vector similarity over indexed evidence. |
+| 13 | What goes to Groq? | The authorized question, relevant history and selected evidence excerpts under size and usage constraints. |
+| 14 | How does revocation work? | The service checks consent before dispatch. Future generation is denied after revocation, and saved conversations remain readable. |
+| 15 | Why reserve inference budget in advance? | Atomic reservations bound concurrent shared usage and include repeated dispatches from retries or repair. |
+| 16 | Why buffer the model answer? | The service can validate citation labels and persist the answer before exposing readable content. |
+| 17 | Does a valid page reference prove a claim? | The reference establishes provenance. Inspect the cited evidence separately to judge factual support. |
+| 18 | How does a PDF citation open? | The client resolves the one-based physical page against the active document and rejects stale or invalid targets. |
+| 19 | How do you handle an idle Render service? | The browser retries eligible transient GET failures with backoff and cancellation for up to 150 seconds. |
+| 20 | Why avoid automatic mutation retries? | A timed-out request may already have written state. Blind retries can duplicate side effects. |
+| 21 | What does deletion verify? | Authorized removal excludes evidence from retrieval and initiates storage and vector cleanup. The local DOCX test confirmed zero residual vectors. |
+| 22 | Why do Hit@3 and Recall@3 differ? | A hit needs at least one reference page. Recall uses the fraction of all reference pages returned. |
+| 23 | What is the held-out evaluation limitation? | Only six queries are held out and their documents overlap the existing corpus. Four held-out cases have positive page labels. |
+| 24 | What does the latency benchmark measure? | Warm local encoding and in-memory vector search, plus separate local browser and ingestion tests. Hosted time to first readable answer remains unmeasured. |
+| 25 | What evidence would establish a quality improvement? | A matched evaluation with locked prompts and page labels, atomic claim review, the same serving conditions and all failed attempts retained. |
+
+## Verified metrics and interpretation
+
+| Boundary | Measurement | Meaning |
+|---|---|---|
+| Local corpus | 20 PDFs, 209 pages, 228 chunks | Native text indexed and generation verified |
+| Query set | 56 total, 49 answerable, 7 without positive page labels, 6 held out | 49 scored for page relevance and all 56 timed |
+| Hit@1 / @3 / @5 / @10 | 44/49 / 49/49 / 49/49 / 49/49 | Any reference page among the top k distinct pages |
+| Recall@1 / @3 / @5 / @10 | 85.81% / 97.22% / 98.42% / 98.89% | Macro fraction of all relevant pages retrieved |
+| Precision@1 / @3 / @5 / @10 | 89.80% / 35.37% / 22.45% / 12.24% | Relevant distinct pages divided by fixed k |
+| MRR@10 / nDCG@10 | 0.9490 / 0.9598 | First relevant rank and discounted page ranking quality |
+| Top-ten expected-term coverage | 100% | Term presence across top ten chunks on answerable queries |
+| Encoder / vector search | 10.31 / 5.04 ms median | Warm local query operations, n = 56 |
+| Parse / chunk / embed / index | 10.41 / 0.12 / 530.25 / 5.29 ms median | Local document stages, n = 20 |
+| Cold encoder | 1,980.4 ms and 292,192,256 bytes peak working set | Imports, load and first encode, one process run |
+| In-process health | 0.81 / 2.65 ms median | One / four concurrent requests, n = 40 each |
+| Isolated SQL lookup | 0.65 ms median, 1.18 ms p95 | n = 40 primary-key lookups |
+| Workspace opened | 405.2 / 449.3 ms median | Desktop / mobile fixture browser, n = 8 per width |
+| Cached conversation switch | 20.1 / 23.3 ms median | Desktop / mobile fixture browser, n = 8 per width |
+| Regression | 179 API, 6 isolated SQL, 21 browser checkpoints, 3 citation checks and 3 cold-retry checks | Separate test units with reused historical API and SQL results |
+| Hosted generation | 0 attempts | No denominator for quality, citations, reliability or latency |
+| Additional infrastructure cost | ₹0 | Existing free-tier services and operator hardware |
+
+[Full performance tables and browser results](BENCHMARK_REPORT.md) · [Per-query raw evidence](../apps/api/benchmarks/results/final_local.json) · [Hosted preflight](FEATURE_FREEZE.md)

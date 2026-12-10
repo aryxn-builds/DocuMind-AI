@@ -1,6 +1,6 @@
 # Evaluation methodology
 
-This evaluation freezes the frontend at `6fdaddcd829498fb3aa8508e74e5d0b93e0bf604` and the backend at `6216c25cbc3d8ace6dbd9ba0486efaf24a8abb17`. The two commits have identical `apps/api` trees. All tests used the main release checkout. The Windows lab used Python 3.14.4 and ONNX Runtime 1.31.1. The deployment Dockerfile specifies Python 3.13 and ONNX Runtime 1.32.0. Exact library versions, file hashes, model profile and application tree identity accompany the results. [Results](BENCHMARK_REPORT.md) · [Raw records](../apps/api/benchmarks/results/final_local.json)
+The historical local evaluation used the frontend at `6fdaddcd829498fb3aa8508e74e5d0b93e0bf604` and the backend at `6216c25cbc3d8ace6dbd9ba0486efaf24a8abb17`. The two commits have identical `apps/api` trees. All tests used the main release checkout. The Windows lab used Python 3.14.4 and ONNX Runtime 1.31.1. The deployment Dockerfile specifies Python 3.13 and ONNX Runtime 1.32.0. Exact library versions, file hashes, model profile and application tree identity accompany the results. [Results](BENCHMARK_REPORT.md) · [Raw records](../apps/api/benchmarks/results/final_local.json)
 
 ## Corpus and independent reference check
 
@@ -47,10 +47,14 @@ python -m benchmarks.benchmark_bge_runtime
 python -m pytest tests -q
 ```
 
-The optional chart command is `python -m benchmarks.plot_final` with matplotlib installed. It reads the saved JSON and regenerates the two-panel figure.
+With matplotlib installed, `python -m benchmarks.plot_final` regenerates the local retrieval and performance figures from committed JSON. The chart step makes no network calls.
 
-The CI comparison sets `ALLOW_LEGACY_MODEL_PIPELINE=true` only in the isolated test process. The API tests used synthetic Supabase settings and loopback dependency URLs. Run `node --test apps/web/tests/citation-navigation.test.mjs` from repository root. The SQL command is `node apps/api/benchmarks/benchmark_local_sql.cjs` from root with `@electric-sql/pglite@0.6.1` available on Node's module path. It reports a failing exit status if a suite fails.
+The CI comparison sets `ALLOW_LEGACY_MODEL_PIPELINE=true` only in the isolated test process. The API tests used synthetic Supabase settings and loopback dependency URLs. Run `node --test apps/web/tests/citation-navigation.test.mjs apps/web/tests/read-with-recovery.test.mjs` from repository root. The SQL command is `node apps/api/benchmarks/benchmark_local_sql.cjs` from root with `@electric-sql/pglite@0.6.1` available on Node's module path. It reports a failing exit status if a suite fails.
 
 For browser tests, install locked frontend dependencies in `apps/web`. Build with fixture API and Supabase URLs both set to `http://127.0.0.1:48321`, a synthetic anon key and Turnstile site key, `DOCUMIND_PUBLIC_SIGNUP=true` and `DOCUMIND_AUTH_SITE_URL=http://127.0.0.1:48322`. Keep the same environment for `node tests/p0-browser.mjs`. Set `DOCUMIND_PLAYWRIGHT` to the Playwright package directory containing index.mjs and `DOCUMIND_BROWSER_EXE` to a Chromium-compatible browser. Repeat with `DOCUMIND_PROFILE=1` for the interaction measurements. The fixture intercepts external browser requests. It exercises the release web bundle against simulated mail, identity, document and inference services.
 
 The measurement artifacts contain synthetic reference answers and evidence identifiers. They omit JWTs, signed links, live document IDs and private excerpts. To roll back this handoff, revert the evaluation commit. There is no schema or application rollback.
+
+## Hosted qualification and scope
+
+The December 10 hosted preflight checked the deployed frontend, Render image, database and vector connectivity, worker heartbeat and admission capacity. It had no authorized isolated session and did not dispatch generation. See the protocol for quotas, independent evidence review, scoring denominators and capture boundaries. [Release preflight](FEATURE_FREEZE.md) · [Hosted protocol and rubric](HOSTED_EVALUATION.md)

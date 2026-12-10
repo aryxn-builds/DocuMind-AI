@@ -6,5 +6,5 @@
       "docs/final-evaluation": false
     }
   },
-  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Redis lab docs [skip vercel]' && git diff --quiet 7659132efe65a840bf8bbaef06ef2811c34b2837 HEAD -- :/ :!/README.md :!/vercel.json :!/apps/web/vercel.json || exit 1"
+  "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Evaluation docs [skip vercel]' && git diff --quiet 91c49f7e8cae1ebb7681ad4d643e1859eb10c7fa HEAD -- :/ :!/README.md :!/vercel.json :!/apps/web/vercel.json || exit 1"
 }

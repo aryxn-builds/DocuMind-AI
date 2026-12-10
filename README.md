@@ -70,45 +70,162 @@ Business routes below use `/api/v1` and require a bearer token. Root liveness an
 | POST /search | Search authorized evidence |
 | GET/POST /conversations · GET /conversations/{id} · POST /conversations/{id}/messages | History, document-bound chat and SSE |
 
-## Evaluation at a glance
+## Evaluation and benchmarks
 
-| Local measurement | Result |
-|---|---|
-| Corpus and split | 209 PDF pages, 228 chunks, 50 previously published queries and 6 new held-out queries |
-| Page Recall@1 / @3 / @5 / @10 | 85.81% / 97.22% / 98.42% / 98.89% across 49 answerable queries |
-| Page Precision@1 / @3 / @5 / @10 | 89.80% / 35.37% / 22.45% / 12.24%, fixed k denominator |
-| Page Hit@3 | 49/49 answerable questions |
-| Ranking | MRR@10 0.9490, nDCG@10 0.9598 |
-| Warm embedding / local vector search | Median 10.31 / 5.04 ms, 56 queries |
-| Document processing | 20/20 PDFs indexed and verified. Median parse / chunk / encode / write 10.41 / 0.12 / 530.25 / 5.29 ms. Separate DOCX component smoke passed. |
-| Browser lab | Median dashboard-to-enabled-composer 405 ms at 1,366 px and 449 ms at 390 px, eight cycles each |
-| Regression suites | API defaults 179 passed. Isolated SQL 6 passed. 21 desktop/mobile browser fixture checkpoints passed. Citation navigation and cold-read recovery each passed three checks. |
-| Answer quality and service performance | 0 hosted answers graded. Hosted TTFT, answer faithfulness, abstention, upload-to-Ready and uptime unmeasured. |
+**Evaluation snapshot — 10 December 2026.** The production release and Redis lab are separate experiments. All latency figures below are measured, not estimates. Local component timings are not hosted request or answer-generation timings. The release retrieval lab used Windows and in-memory Qdrant; the later Redis experiment used Linux CI with real Redis, Qdrant, PostgreSQL and PostgREST.
+
+### Retrieval quality — BGE + Qdrant
+
+20 synthetic PDFs, 209 pages, 228 chunks and 56 queries (50 published, 6 held out by question; 49 answerable, 7 without positive page labels). Selected-document search, ranked distinct physical pages.
+
+| Metric | @1 | @3 | @5 | @10 |
+|---|---:|---:|---:|---:|
+| Mean page recall | 85.81% | 97.22% | 98.42% | 98.89% |
+| Mean page precision (fixed k denominator) | 89.80% | 35.37% | 22.45% | 12.24% |
+| Page hit rate | 44/49 (89.80%) | 49/49 (100%) | 49/49 (100%) | 49/49 (100%) |
+
+| Ranking / coverage | Result |
+|---|---:|
+| MRR@10 | 0.9490 |
+| nDCG@10 | 0.9598 |
+| Top-ten chunk reference-term coverage | 100% |
+| Published / held-out answerable queries | 45 / 4 |
+| Published / held-out Hit@1 | 88.9% / 100% |
+| Easy / medium / hard Hit@1 | 85.0% / 95.8% / 80.0% |
+
+Five rank-one misses recovered by rank three. One held-out multi-hop query recovered both required pages by rank five. A repeated-reference document has 22 positive pages, limiting maximum recall at k=10. Four answerable held-out questions do not establish generalization. Term coverage and retrieval parity do not measure LLM faithfulness or citation correctness.
 
 ![Page precision and recall, and latency distributions for local query encoding and vector search](docs/evidence/final-evaluation.png)
 
+### Ingestion, embedding and vector search
+
+| Local operation | Samples | Mean (ms) | p50 (ms) | p95 (ms) |
+|---|---:|---:|---:|---:|
+| PDF parse | 20 | 12.66 | 10.41 | 22.61 |
+| PDF chunk | 20 | 0.13 | 0.12 | 0.20 |
+| PDF embedding (includes first model load) | 20 | 633.51 | 530.25 | 1,244.49 |
+| In-memory vector write | 20 | 5.84 | 5.29 | 12.29 |
+| Warm query embedding | 56 | 10.68 | 10.31 | 14.58 |
+| Filtered local vector search | 56 | 6.56 | 5.04 | 10.71 |
+
+- 20/20 PDFs indexed with generation verification; a separate DOCX component smoke indexed one chunk and cleaned it up with zero remaining points.
+- Component processing rates: 92.0 documents/min and 1,048.9 chunks/min, based on summed stage durations. Excludes uploads, queues, publication and cleanup.
+- Separate cold encoder process: 1,980.4 ms imports/load/first encode, 10.9 ms median for 12 warm queries, 292,192,256 bytes peak working set (~279 MiB). Full retrieval experiment: 26.75 process CPU seconds, 326,090,752 resident bytes at end (~311 MiB), not peak memory.
+
+### API and database component performance
+
+| Local test | Samples | p50 (ms) | p95 (ms) | Throughput |
+|---|---:|---:|---:|---:|
+| In-process ASGI /health, concurrency 1 | 40 | 0.81 | 1.75 | 536.0 req/s |
+| In-process ASGI /health, concurrency 4 | 40 | 2.65 | 3.50 | 1,126.8 req/s |
+| Isolated SQL primary-key lookup | 40 | 0.65 | 1.18 | Not measured |
+
+Both health workloads completed 40/40 requests. The liveness route excludes database, network and model work. The SQL fixture used two synthetic profiles; these are not production capacity results.
+
+### Frontend performance — production-built browser fixture
+
+Eight scripted cycles per width with Edge and loopback fixture services. Median timings in milliseconds.
+
+| Metric | Desktop 1,366 px | Mobile 390 px |
+|---|---:|---:|
+| TTFB | 140.8 | 133.3 |
+| LCP | 564 | 544 |
+| CLS (unitless) | 0 | 0 |
+| Event Timing interaction proxy | 48 | 40 |
+| Reload to dashboard action | 586.2 | 566.5 |
+| Workspace to enabled composer | 405.2 | 449.3 |
+| Switch thread | 223.5 | 239.1 |
+| Return to cached thread | 20.1 | 23.3 |
+
+AI consent changed composer position by at most one CSS pixel in x and y at both widths. This is a browser lab, not field Core Web Vitals; the interaction proxy is not field INP.
+
 ![Local document stages, frontend timings and regression results](docs/evidence/freeze-performance.png)
 
-The detailed tables include latency distributions, API concurrency, SQL, memory, cold encoder startup, browser timings, category splits and individual failures. The follow-up verified the API-only document and Storage write boundary from committed migrations in isolated PostgreSQL/WASM. Earlier Gemini and document-hit benchmarks have different contracts. [Detailed results](docs/BENCHMARK_REPORT.md) · [Per-query evidence](apps/api/benchmarks/results/final_local.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
+### Regression and security qualification
+
+| Suite / check | Result | Scope |
+|---|---|---|
+| Release API pytest | 179/179 passed | Default settings, synthetic dependencies |
+| SQL suites | 6/6 passed | Committed migrations in disposable PostgreSQL/WASM |
+| Browser workflow checkpoints | 21/21 passed | Desktop/mobile fixture, 17 baseline + 4 recovery |
+| Citation navigation | 3/3 passed | Node checks |
+| Cold-read recovery | 3/3 passed | Node checks |
+| Frontend production build | Passed | Next.js 16.5.0, fixture settings |
+| Deployed backend image scan | 0 critical, 0 high; 38 medium, 31 low, 9 unknown | Archived scan of pinned image; 0 secret/config findings |
+
+The browser suite exercises authentication, upload/register/Ready, history, consent revocation, isolation, citations, deletion and recovery with controlled fixtures. The earlier API default run had six failures and SQL had two; subsequent handoff reruns corrected fixture assumptions and exercised the clean-install write boundary. The new migration is not applied in production. The Redis lab's 198 tests include the existing API suite; counts are not additive. A scan result does not establish that a system is vulnerability-free.
+
+[Detailed benchmark report](docs/BENCHMARK_REPORT.md) · [Methodology](docs/EVALUATION.md) · [Raw retrieval measurements](apps/api/benchmarks/results/final_local.json) · [Component measurements](apps/api/benchmarks/results/final_components.json) · [Browser evidence](docs/evidence/final-regression.json) · [API evidence](docs/evidence/handoff-api.json) · [SQL evidence](docs/evidence/handoff-sql.json) · [Engineering decisions and résumé bullets](docs/LEARNING_LOG.md)
 
 ## Redis caching — experimental qualification
 
 A separate [Redis lab branch](https://github.com/aryxn-builds/DocuMind-AI/tree/feature/redis-cache-lab) implements a cache-aside L2 for BGE query embeddings and retrieval candidates alongside the existing process-local LRU. It uses tenant-scoped HMAC keys and signed values, generation-aware logical invalidation, a 300-second TTL, bounded connections and graceful fallback. Cached candidates still require authoritative evidence validation; raw document text and generated answers are not cached.
 
-| Isolated benchmark (real Redis, Qdrant and PostgreSQL/PostgREST) | LRU only | LRU + Redis |
-|---|---:|---:|
-| Cold unique p50, 56 requests/mode | 10.65 ms | 11.74 ms |
-| Warm repeated p50, 160 requests/mode | 4.76 ms | 3.13 ms |
-| Mixed p50, 160 requests/mode, concurrency 1 | 4.98 ms | 3.31 ms |
-| Mixed p95, same workload | 12.07 ms | 13.89 ms |
-| Qdrant calls, same workload | 160 | 48 |
-| Mixed throughput, concurrency 20, 160 requests/mode | 210.8 req/s | 242.7 req/s |
+| Workload (p50 / p95, ms) | n per mode | No cache | LRU only | LRU + Redis |
+|---|---:|---:|---:|---:|
+| Cold unique | 56 | 10.18 / 12.90 | 10.65 / 12.91 | 11.74 / 13.69 |
+| Warm repeated | 160 | 11.26 / 13.42 | 4.76 / 5.24 | 3.13 / 3.37 |
+| Mixed, concurrency 1 | 160 | 11.37 / 13.72 | 4.98 / 12.07 | 3.31 / 13.89 |
+| Mixed, concurrency 5 | 160 | 35.14 / 40.35 | 19.73 / 36.10 | 11.69 / 43.05 |
+| Mixed, concurrency 10 | 160 | 75.52 / 83.37 | 45.58 / 162.38 | 35.74 / 62.52 |
+| Mixed, concurrency 20 | 160 | 148.79 / 160.36 | 87.10 / 127.52 | 74.99 / 128.10 |
+| Expired (p50 only) | 8 | 13.90 | 14.26 | 15.79 |
 
-Redis reduced mixed median retrieval latency by **33.5%** and Qdrant calls by **70%**, with a **15.0% p95 regression** and a **10.2% cold median regression**. BGE computations remained 48 in both mixed modes. All 2,080 synthetic parity comparisons matched; 198 API/lab tests passed, including 19 Redis-specific cases. The 20-PDF corpus retained 100% page Hit Rate@3 and 97.22% page Recall@3. These are isolated retrieval measurements, not hosted or generation latency.
+| Mixed retrieval throughput (req/s) | No cache | LRU only | LRU + Redis |
+|---|---:|---:|---:|
+| Concurrency 1 | 86.1 | 147.6 | 164.5 |
+| Concurrency 5 | 139.3 | 224.9 | 271.8 |
+| Concurrency 10 | 129.4 | 181.2 | 251.4 |
+| Concurrency 20 | 130.9 | 210.8 | 242.7 |
+
+All mixed workloads completed 160/160 requests per mode at each concurrency. At concurrency 20, Redis increased throughput by 15.1% relative to LRU.
+
+| Cache efficiency and reliability | Measured result |
+|---|---|
+| Mixed p50 / p95 change versus LRU | 33.5% lower / 15.0% higher |
+| Cold median change versus LRU | 10.2% higher |
+| Warm median change versus LRU | 34.4% lower |
+| Mixed candidate hit rate | 112/160 (70%); Qdrant calls 160 → 48 |
+| Warm candidate hit rate | 160/160 (100%); Qdrant calls 160 → 0 |
+| Mixed embedding computations | 48 in both cached modes |
+| Redis GET / SET median | 0.108 / 0.145 ms (208 / 95 operations) |
+| Mixed candidate hit / miss median | 3.21 / 12.04 ms (112 / 48 requests) |
+| Mixed Redis commands | 303 GET/SET attempts per 160 requests |
+| Redis memory / entries after mixed c1 | 2.19 MiB / 238 entries |
+| Fresh worker peak RSS | ~412–413 MiB across modes |
+| Restarted worker (40 requests) | Qdrant calls 40 → 0; BGE calls 8 → 0 |
+| Outage / recovery | 8/8 during shutdown; 40/40 after restart |
+| Candidate and evidence parity | 2,080 matching synthetic comparisons |
+| API/lab test suite | 198/198, including 19 Redis-specific tests |
+| Retrieval quality reproduced | Hit@3 100%; Recall@3 97.22%; Recall@5 98.42%; MRR@10 0.9490 |
+
+The lab used Redis 7.4.12, Python 3.13.18, Redis-py 8.2.0, real Qdrant and an isolated PostgreSQL/PostgREST fixture. LRU is the actual production comparison baseline. Benchmarks exclude authentication, SSE, generation and hosted network transit. No production RLS or remote cache latency is inferred.
+
+![Redis latency, throughput, cache hit rate and resource comparison](https://raw.githubusercontent.com/aryxn-builds/DocuMind-AI/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.png)
 
 **Deployment decision: NO-GO for hosted Redis.** Production retains its existing LRU; the lab runtime is not merged or deployed. Single-instance hosting, unmeasured remote cache latency, unverified production RLS and derived-data retention require further qualification before any hosted rollout. Additional infrastructure cost for the experiment: ₹0.
 
 [Qualification report and interview Q&A](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/docs/REDIS_CACHE_BENCHMARK.md) · [Implementation](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/app/services/redis_cache.py) · [Raw results](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.json) · [Comparison charts](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.png) · [Passing CI](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/48567865200)
+
+## Hosted verification and evaluation limits
+
+| Check (10 December 2026) | Observed result |
+|---|---|
+| Vercel | READY; public HTTP 200 |
+| Render | Pinned backend image live; auto-deploy disabled |
+| Cold liveness probe | Client timeout at 35 s, later HTTP 200 |
+| Supabase readiness | HTTP 200 |
+| Qdrant BGE collection | Metadata HTTP 200, green, 384 dimensions |
+| Worker heartbeat / admission | Fresh at preflight; 3/5 seats occupied |
+| Render health-check workflow | First run HTTP 200 in 150.43 ms; one observation |
+| Keep-alive cadence | Every five minutes, 09:33–23:28 IST |
+| Additional infrastructure spend | ₹0 |
+
+The [keep-alive workflow](.github/workflows/render-health-check.yml) reduces idle spin-down without changing API routes. Scheduled delays and overnight cold starts remain possible; 150-second cancellable GET recovery remains in place. Liveness does not prove worker or database availability. The shared Render free-hour budget and long-term effectiveness require monitoring.
+
+**Hosted generation evaluation: 0 attempted questions, 0 graded answers** at the freeze. An authorized isolated session and provider/account headroom were not established. No fresh hosted TTFT, answer latency, token throughput, correctness, faithfulness, groundedness, hallucination, abstention, citation accuracy, prompt-injection resistance, upload-to-Ready distribution, sustained uptime or field performance metric is claimed. Earlier component and acceptance checks are not substitutes for this evaluation.
+
+[Freeze evidence](docs/evidence/feature-freeze.json) · [Hosted scoring protocol](docs/HOSTED_EVALUATION.md) · [Health-check CI](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/48547469847)
 
 ## Release and recovery
 
@@ -146,7 +263,7 @@ Select `bge` and `dedicated_worker` for the BGE worker profile. The release requ
 
 ## Operating limits and repository guide
 
-**The ingestion worker runs on the operator’s Windows machine.** Startup at operator sign-in and bounded crash recovery are configured. Uploads pause when its heartbeat expires. Public admission is capped at five accounts. Groq and SMTP are rate limited. Render free-tier cold starts can delay the workspace. Read-only workspace requests have cancellable recovery for up to 150 seconds. Native-text PDF and DOCX are supported. OCR-dependent scans are outside the parser?s scope. The clean-install API write-boundary migration remains unapplied in production, where recovery reported existing restrictive policies. Recovery preserved the 93 historical pending-upload records. [Production verification and recovery evidence](docs/FEATURE_FREEZE.md)
+**The ingestion worker runs on the operator’s Windows machine.** Startup at operator sign-in and bounded crash recovery are configured. Uploads pause when its heartbeat expires. Public admission is capped at five accounts. Groq and SMTP are rate limited. Render free-tier cold starts can delay the workspace; scheduled daytime liveness monitoring reduces but does not eliminate them. Read-only workspace requests have cancellable recovery for up to 150 seconds. Native-text PDF and DOCX are supported. OCR-dependent scans are outside the parser's scope. The clean-install API write-boundary migration remains unapplied in production, where recovery reported existing restrictive policies. Recovery preserved the 93 historical pending-upload records. [Production verification and recovery evidence](docs/FEATURE_FREEZE.md)
 
 | Directory | Contents |
 |---|---|

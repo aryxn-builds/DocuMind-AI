@@ -103,3 +103,11 @@ I evaluated retrieval against physical page labels on 20 synthetic PDFs. Hit@3 w
 | Additional infrastructure cost | ₹0 | Existing free-tier services and operator hardware |
 
 [Full performance tables and browser results](BENCHMARK_REPORT.md) · [Per-query raw evidence](../apps/api/benchmarks/results/final_local.json) · [Hosted preflight](FEATURE_FREEZE.md)
+
+## Local OCR qualification
+
+The Windows lab exercised hybrid PDF extraction with PyMuPDF/Tesseract, bounded OCR in the existing spawned worker, and published-generation retrieval with the pinned BGE model and Qdrant Local. It fixed worker classification for missing or invalid English language data. The deterministic fixtures keep OCR reference text independent from recognition and link every expected result to its physical page.
+
+The 60-page corpus measured 8.56% CER and 13.48% WER at 200 DPI. Sideways pages returned alphanumeric text while losing all labeled terms, so successful processing alone could not qualify content. Local OCR retrieval reached 90% Recall@10 and verified 36 physical-page citations out of 40 positive questions. The Windows timeout and recovery test, full API suite, six SQL regressions, and 21 browser checkpoints passed.
+
+The decision is **NO-GO** for production enablement. A standalone-server integration and a verified Windows operator profile remain release gates. Roll back through the existing worker drain and restart flow with the OCR flag off. Additional infrastructure cost was ₹0. [OCR results, reproduction and interview questions](OCR_BENCHMARK.md) · [Release and rollback sequence](LOCAL_OCR_LAB.md)

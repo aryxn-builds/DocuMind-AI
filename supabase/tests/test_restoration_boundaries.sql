@@ -60,8 +60,19 @@ begin
     update storage.objects set name = auth.uid()||'/synthetic/renamed.pdf'
     where bucket_id='documents';
     if found then raise exception 'Direct owner Storage update bypassed the API'; end if;
-    delete from storage.objects where bucket_id='documents';
-    if found then raise exception 'Direct owner Storage delete bypassed the API'; end if;
+    begin
+        delete from storage.objects where bucket_id='documents';
+        if found then raise exception 'Direct owner Storage delete bypassed the API'; end if;
+    exception when others then
+        -- Current Storage versions reject direct DELETE at statement level,
+        -- even when RLS would independently filter all affected rows.
+        if split_part(sqlerrm, E'\n', 1) <> 'Direct deletion from storage tables is not allowed.' then
+            raise;
+        end if;
+    end;
+    if not exists (select from storage.objects where bucket_id='documents') then
+        raise exception 'Direct owner Storage delete removed the fixture object';
+    end if;
     update public.documents set title='Edited' where user_id=auth.uid();
     if found then raise exception 'Direct document update bypassed the API'; end if;
     delete from public.documents where user_id=auth.uid();
@@ -84,8 +95,11 @@ declare
     object_name text := auth.uid()||'/synthetic/service-write.pdf';
 begin
     insert into storage.objects(bucket_id, name) values ('documents', object_name);
-    delete from storage.objects where bucket_id='documents' and name=object_name;
-    if not found then raise exception 'Service-role Storage delete stopped working'; end if;
+    -- The rollback removes this fixture row. Test the service-role delete
+    -- through the real Storage API in the standalone ingestion harness.
+    if not exists (select from storage.objects where bucket_id='documents' and name=object_name) then
+        raise exception 'Service-role Storage write stopped working';
+    end if;
 end $$;
 reset role;
 rollback;

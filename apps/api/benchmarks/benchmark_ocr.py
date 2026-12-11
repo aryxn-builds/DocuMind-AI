@@ -237,7 +237,8 @@ def _max_worker_child(data, tessdata, bge, output):
         peak = getattr(psutil.Process().memory_info(), "peak_wset", None)
         result.update(
             peak_rss_mib=peak / MIB if peak else None,
-            orientation=metadata["local_ocr_details"],
+            orientation=metadata.get("local_ocr_details", []),
+            ocr_pages=metadata["local_ocr_pages"],
             raster_pixels_per_page=2778 * 2778,
         )
         output.send(result)
@@ -878,8 +879,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tessdata", type=Path, required=True)
     parser.add_argument("--bge", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--plots", type=Path)
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--previous", type=Path, help="Baseline JSON for the 200-DPI follow-up")
-    run(parser.parse_args())
+    parser.add_argument(
+        "--max-worker-only",
+        action="store_true",
+        help="Measure the same supervised maximum workload with the selected app package",
+    )
+    arguments = parser.parse_args()
+    if arguments.max_worker_only:
+        print(
+            json.dumps(
+                max_worker_sample(str(arguments.tessdata.resolve()), str(arguments.bge.resolve())),
+                indent=2,
+            )
+        )
+    elif arguments.output:
+        run(arguments)
+    else:
+        parser.error("--output is required for a full benchmark")

@@ -63,10 +63,10 @@ begin
     begin
         delete from storage.objects where bucket_id='documents';
         if found then raise exception 'Direct owner Storage delete bypassed the API'; end if;
-    exception when others then
+    exception when insufficient_privilege then
         -- Current Storage versions reject direct DELETE at statement level,
         -- even when RLS would independently filter all affected rows.
-        if split_part(sqlerrm, E'\n', 1) <> 'Direct deletion from storage tables is not allowed.' then
+        if sqlerrm not like 'Direct deletion from storage tables is not allowed.%' then
             raise;
         end if;
     end;

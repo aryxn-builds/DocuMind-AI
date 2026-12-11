@@ -59,6 +59,8 @@ jobs:
             exit 1
           fi
           supabase init > "$RUNNER_TEMP/ocr-supabase-init.log" 2>&1
+          sed -i -E 's/\b5432([0-9])\b/4752\1/g' supabase/config.toml
+          sed -i 's/^project_id = .*/project_id = "documind-ocr-ci"/' supabase/config.toml
           if ! supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor > "$RUNNER_TEMP/ocr-supabase-start.log" 2>&1; then
             grep -Ei 'error|failed|unhealthy|permission|migration|unknown' "$RUNNER_TEMP/ocr-supabase-start.log" | tail -20 || true
             exit 1

@@ -1,6 +1,7 @@
 """Pinned, local-only encoder shared by ingestion, migration and retrieval."""
 
-from hashlib import file_digest
+from collections.abc import Callable
+from hashlib import file_digest, sha256
 from pathlib import Path
 from threading import Lock
 
@@ -11,20 +12,33 @@ from app.core.config import settings
 class BgeEmbeddingService:
     model_name = BGE.version
 
-    def __init__(self) -> None:
+    def __init__(self, fetch_artifact: Callable[[str], bytes] | None = None) -> None:
         self._lock = Lock()
         self._session = None
+        self._fetch_artifact = fetch_artifact
+
+    def _artifact(self, name: str) -> str | bytes:
+        _, expected = BGE_ARTIFACTS[name]
+        if self._fetch_artifact is None:
+            path = Path(settings.bge_artifact_dir) / name
+            with path.open("rb") as artifact:
+                digest = file_digest(artifact, "sha256").hexdigest()
+            contents = str(path)
+        else:
+            contents = self._fetch_artifact(name)
+            digest = sha256(contents).hexdigest()
+        if digest != expected:
+            raise ValueError(f"Pinned BGE artifact checksum failed for {name}.")
+        return contents
 
     def _load(self) -> None:
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
-        directory = Path(settings.bge_artifact_dir)
-        for name, (_, expected) in BGE_ARTIFACTS.items():
-            with (directory / name).open("rb") as artifact:
-                if file_digest(artifact, "sha256").hexdigest() != expected:
-                    raise ValueError(f"Pinned BGE artifact checksum failed for {name}.")
-        tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
+        tokenizer_artifact = self._artifact("tokenizer.json")
+        model_artifact = self._artifact("bge-small.onnx")
+        tokenizer = (Tokenizer.from_file(tokenizer_artifact) if isinstance(tokenizer_artifact, str)
+                     else Tokenizer.from_str(tokenizer_artifact.decode("utf-8")))
         tokenizer.enable_truncation(max_length=512)
         tokenizer.enable_padding(pad_id=tokenizer.token_to_id("[PAD]"))
         options = ort.SessionOptions()
@@ -33,7 +47,7 @@ class BgeEmbeddingService:
         options.enable_cpu_mem_arena = False
         options.enable_mem_pattern = False
         self._tokenizer = tokenizer
-        self._session = ort.InferenceSession(str(directory / "bge-small.onnx"), sess_options=options,
+        self._session = ort.InferenceSession(model_artifact, sess_options=options,
                                              providers=["CPUExecutionProvider"])
 
     def _encode(self, texts: list[str]) -> list[list[float]]:

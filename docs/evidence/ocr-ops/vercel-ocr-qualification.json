@@ -1,0 +1,114 @@
+{
+  "qualified_at": "2026-12-11",
+  "branch": "feature/vercel-ocr-qualification",
+  "base_commit": "05aa296fa182db95ca92642dee4fc9c66c04280a",
+  "scope": "Isolated Vercel synthetic runtime only",
+  "runtime_feasibility_decision": "GO",
+  "public_release_decision": "NO-GO",
+  "live_application_modified": false,
+  "test_deployment_used_live_credentials": false,
+  "additional_infrastructure_cost_inr": 0,
+  "vercel_hobby_usage_before_probe": {
+    "window_days": 30,
+    "active_cpu_seconds_used": 570,
+    "active_cpu_seconds_cap": 14400,
+    "active_cpu_seconds_remaining": 13830,
+    "provisioned_memory_gb_hours_used": 0.83,
+    "provisioned_memory_gb_hours_remaining": 359.17,
+    "function_invocations_used_approx": 6600,
+    "function_invocations_remaining_approx": 993400
+  },
+  "vercel_plan_verified_after_probe": "hobby",
+  "artifacts": {
+    "linux_cp313_unpacked_dependency_bytes": 414086701,
+    "preview_staged_source_bytes": 4728419,
+    "pinned_onnx_bytes": 133093490,
+    "pinned_tokenizer_bytes": 711396,
+    "estimated_uncompressed_total_if_bundled_bytes": 552620006,
+    "english_tessdata_bytes": 4113088,
+    "english_tessdata_sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    "temp_file_write_failed_errno": 28,
+    "resolution": "Bounded direct byte load, SHA-256 checked before parsing and inference",
+    "file_and_memory_parity_queries": 3,
+    "file_and_memory_max_absolute_difference": 0.0
+  },
+  "preview": {
+    "provider_deployment_id": "dpl_A95HZupPDUG69m46s8ZLxv21Bssc",
+    "function_inspector_artifact_size_mb": 49.21,
+    "region": "iad1",
+    "architecture": "x86_64",
+    "python": "3.13.18",
+    "pymupdf": "2.2",
+    "probe_max_duration_seconds": 150,
+    "provisioned_memory_mb": 2048,
+    "platform_cold_start_on_unauthorized_invocation_ms": 2880,
+    "platform_sign_in_redirect_status": 302,
+    "app_denied_missing_or_wrong_password_status": 401,
+    "temporary_automation_credential_revocation_verified": true,
+    "embedding_profile": "bge-small-en-v1.5-onnx-v1",
+    "embedding_dimensions": 384,
+    "termination": {
+      "http_status": 504,
+      "error_code": "FUNCTION_INVOCATION_TIMEOUT",
+      "client_wall_seconds": 150.396255,
+      "subsequent_http_status": 200,
+      "subsequent_cold_model": true,
+      "subsequent_handler_seconds": 2.663,
+      "subsequent_physical_scan_reference_pages": [2],
+      "durable_job_replay_verified": false
+    },
+    "concurrency": {
+      "parallel_requests": 2,
+      "fixture": "ten inverted near-limit pages",
+      "http_statuses": [200, 409],
+      "successful_handler_seconds": 20.029,
+      "batch_client_seconds": 20.7817746,
+      "database_backed_cross_instance_limit_verified": false
+    },
+    "measurements": [
+      {
+        "fixture": "rotated mixed PDF, cold model",
+        "http_status": 200,
+        "physical_scan_reference_pages": [2],
+        "native_page_preserved": true,
+        "ocr_seconds": 1.382,
+        "handler_seconds": 2.809,
+        "process_cpu_seconds": 2.659,
+        "process_peak_rss_kib": 553352,
+        "vercel_peak_memory_mb": 1095
+      },
+      {
+        "fixture": "rotated mixed PDF, warm model",
+        "http_status": 200,
+        "physical_scan_reference_pages": [2],
+        "native_page_preserved": true,
+        "ocr_seconds": 1.298,
+        "handler_seconds": 1.465,
+        "process_cpu_seconds": 1.447,
+        "process_peak_rss_kib": 573348,
+        "vercel_peak_memory_mb": 1102
+      },
+      {
+        "fixture": "ten inverted near-limit pages",
+        "http_status": 200,
+        "physical_scan_reference_pages": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        "page_raster_pixels_each": 7717284,
+        "ocr_seconds": 17.372,
+        "handler_seconds": 19.364,
+        "process_cpu_seconds": 19.264,
+        "process_peak_rss_kib": 889424,
+        "vercel_peak_memory_mb": 1410
+      }
+    ]
+  },
+  "targeted_regression": {"passed": 31, "failed": 0},
+  "isolated_services": {
+    "supabase_active_free_projects": 2,
+    "supabase_available_free_slots": 0,
+    "owner_selected_vercel_only_qualification": true,
+    "hosted_private_pdf_retrieval_verified": false,
+    "hosted_durable_ingestion_and_qdrant_verified": false,
+    "independent_full_application_browser_test_completed": false
+  },
+  "release_pr": null
+}

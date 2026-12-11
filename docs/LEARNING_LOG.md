@@ -136,3 +136,19 @@ A 2-core Codespace ran the pinned disposable Supabase and Qdrant stack over auth
 
 - **Why use both a supervisor and a lease?** The supervisor restores process availability. The database lease and generation prevent a returning stale attempt from publishing.
 - **Why verify vector deletion separately from retrieval?** Removing the published generation immediately prevents authoritative retrieval. Deferred cleanup allows in-flight attempts to drain before the worker removes physical vectors.
+
+## Laptop-independent OCR infrastructure audit
+
+The cloud release decision is **NO-GO**. OCI Ampere A1 is the leading zero-cost candidate. Account eligibility, home-region capacity, ARM64 container behavior and an independent browser run still need evidence. The audit reran 197 API tests and verified the English language data checksum. The prior Windows child used 598.89 MiB on the near-limit fixture. Future qualification will measure the entire Linux container and retest the durable queue, tenant boundaries and physical citations. No infrastructure or billing changed. Revert the audit documents to roll back this phase. [Cloud audit and rollback](CLOUD_OCR_INFRASTRUCTURE_AUDIT.md)
+
+- **Why keep query embeddings in FastAPI?** The public API can encode questions even while the worker is restarting. Using the same BGE profile and generation metadata lets it search the published vectors safely.
+- **Why does hardware eligibility matter if the OCI price is zero?** Quota measures what a tenancy is allowed to request. Capacity determines whether Oracle can actually place the VM in the eligible home region. Free-tier reclamation also affects whether the worker remains available during quiet periods.
+- **Why run one job at a time?** It limits the number of simultaneous OCR rasters and model processes. PostgreSQL keeps the work durable while users queue behind the active job.
+
+## Vercel Hobby OCR runtime qualification
+
+The isolated Vercel Python preview ran the existing Tesseract pipeline and pinned BGE profile without a local worker. A Linux dependency install and the pinned model totaled about 553 MB with staged source and language data. An attempt to write the model at runtime failed with `ENOSPC`. Size-bounded, checksum-verified in-memory loading recovered the hosted path and produced identical vectors to file-backed loading for three synthetic queries. A rotated mixed document recovered the scanned evidence on physical page 2, and ten near-limit inverted pages completed in 19.36 seconds with 868.58 MiB peak process RSS. The existing file-backed encoder remains the standard application path. The public release decision remains **NO-GO** pending private Storage and queue qualification in an isolated stack. Rollback for this phase is to retire the test deployment and revert the benchmark and optional encoder loading path. [Vercel qualification and production gates](VERCEL_OCR_QUALIFICATION.md)
+
+- **What proves this runs without the laptop worker?** The function constructs its own synthetic PDF, recognizes it and encodes the resulting text on Vercel. The test client sends only a fixture selector and authentication.
+- **Why do you still need lease fencing after platform timeouts?** The platform handles process lifetime. PostgreSQL decides whether the old attempt may publish, whether the job can be reclaimed, and which generation a recruiter can retrieve.
+- **Why retain the existing embedding profile?** Loading the same verified bytes from memory and from a file yielded identical vectors on the comparison set. Changing model, pooling or normalization would require new compatibility evidence and could require a separate vector generation.

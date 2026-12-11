@@ -3,12 +3,20 @@ from uuid import UUID, uuid4
 import pytest
 from qdrant_client import QdrantClient, models
 
+from app.ai.bge_embedding import BgeEmbeddingService
 from app.ai.embedding_profile import BGE, GEMINI, bge_point_id
 from app.ai.models import Chunk
 from app.ai.qdrant_service import QdrantService
 from app.core.config import settings
 from app.schemas.chat import SearchRequest
 from app.services import retrieval_service
+
+
+def test_bge_rejects_modified_in_memory_artifact_before_inference():
+    encoder = BgeEmbeddingService(fetch_artifact=lambda _: b"unverified model fixture")
+
+    with pytest.raises(ValueError, match="Pinned BGE artifact checksum failed"):
+        encoder.embed_query("Synthetic question")
 
 
 def test_bge_queries_only_published_owned_vectors_and_versions_cache(monkeypatch):

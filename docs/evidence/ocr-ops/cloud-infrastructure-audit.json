@@ -1,0 +1,49 @@
+{
+  "audit_date": "2026-12-11",
+  "branch": "feature/local-ocr-lab",
+  "audited_commit": "05aa296fa182db95ca92642dee4fc9c66c04280a",
+  "production_release_decision": "NO-GO",
+  "laptop_independent_browser_flow_demonstrated": false,
+  "candidate": {
+    "provider": "Oracle Cloud Infrastructure",
+    "shape": "VM.Standard.A1.Flex",
+    "architecture": "arm64",
+    "proposed_ocpus": 1,
+    "proposed_ram_gb": 4,
+    "proposed_worker_concurrency": 1,
+    "published_monthly_ocpu_hours": 1500,
+    "published_monthly_gb_hours": 9000,
+    "published_total_boot_and_block_storage_gb": 200,
+    "published_monthly_outbound_tb": 10,
+    "console_observation": "Cloud Sign In required",
+    "free_tenancy_verified": false,
+    "home_region_verified": false,
+    "account_quota_and_storage_verified": false,
+    "instance_capacity_verified": false,
+    "eligible_resources_provisioned": false,
+    "cloud_worker_runtime_qualified": false
+  },
+  "audit_verification": {
+    "api_test_platform": "Windows with isolated loopback endpoints",
+    "api_tests_passed": 197,
+    "api_tests_failed": 0,
+    "api_tests_skipped": 0,
+    "api_test_seconds": 29.61,
+    "english_tessdata_sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    "existing_container_ci_target": "linux/amd64",
+    "arm64_pymupdf_and_onnxruntime_wheels_listed": true,
+    "new_container_image_built": false
+  },
+  "prior_evidence": {
+    "windows_operational_gate": "final-release-gate.json",
+    "windows_near_limit_child_peak_working_set_mib": 598.89,
+    "windows_near_limit_child_cpu_seconds": 17.88,
+    "windows_near_limit_child_processing_seconds": 18.18,
+    "windows_worker_replacement_seconds": 2.089,
+    "linux_disposable_services_gate": "../ocr-v2/ocr-service-qualification.json"
+  },
+  "cloud_measurements": null,
+  "production_modified": false,
+  "additional_infrastructure_cost_inr": 0,
+  "release_pr_url": null
+}

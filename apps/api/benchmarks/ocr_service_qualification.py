@@ -210,6 +210,22 @@ def qualify():
         document_service.delete_document(owner, UUID(str(document)))
         assert not storage_service.get_uploaded_object(path, user_id=owner, document_id=document)
         assert not service.search(owner, request).results
+        cleanup = (
+            client.table("ingestion_vector_cleanup")
+            .select("id,available_at")
+            .eq("document_id", str(document))
+            .eq("user_id", owner)
+            .eq("whole_document", True)
+            .single()
+            .execute()
+            .data
+        )
+        assert datetime.fromisoformat(cleanup["available_at"]) > datetime.now(UTC)
+        # Snapshot the grace period, then advance only this synthetic task's
+        # due time so the real worker can exercise cleanup without a long sleep.
+        client.table("ingestion_vector_cleanup").update({"available_at": past}).eq(
+            "id", cleanup["id"]
+        ).eq("user_id", owner).execute()
         run_until(log, lambda: vectors.count(BGE.collection, exact=True).count == 0)
     return {
         "tested_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -220,7 +236,8 @@ def qualify():
         "restart_recovery": True,
         "invalid_scan_no_partial_vectors": True,
         "tenant_isolation": True,
-        "deletion_removes_storage_and_vectors": True,
+        "deletion_removes_storage_and_defers_vector_cleanup": True,
+        "worker_removes_vectors_after_cleanup_due": True,
     }
 
 

@@ -54,7 +54,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends tesseract-ocr-eng postgresql-client
           docker run -d --name ocr-qdrant -p 127.0.0.1:6333:6333 qdrant/qdrant:v1.19.0 > /dev/null
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:6333/readyz > /dev/null
+          if ! curl -fsS --retry 40 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:6333/readyz > /dev/null 2>&1; then
+            docker logs --tail 25 ocr-qdrant
+            exit 1
+          fi
           supabase init > "$RUNNER_TEMP/ocr-supabase-init.log" 2>&1
           if ! supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor > "$RUNNER_TEMP/ocr-supabase-start.log" 2>&1; then
             grep -Ei 'error|failed|unhealthy|permission|migration|unknown' "$RUNNER_TEMP/ocr-supabase-start.log" | tail -20 || true

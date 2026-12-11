@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import json
 import math
+import multiprocessing
 import os
 import platform
 import re
@@ -31,6 +32,7 @@ from unittest.mock import patch
 import psutil
 import pymupdf
 from ocr_corpus import corpus, negative_cases, questions
+from ocr_heldout import native_cases, positive_cases, unreadable_cases
 from qdrant_client import QdrantClient, models
 
 from app.ai.adapters import pdf_adapter
@@ -39,7 +41,7 @@ from app.ai.embedding_profile import BGE
 from app.ai.processing_orchestrator import InvalidDocument, LeaseLost, ProcessingOrchestrator
 from app.ai.qdrant_service import QdrantService
 from app.core.config import settings
-from app.ingestion_worker import classify_failure
+from app.ingestion_worker import _stop_child, classify_failure
 from app.repositories import chunk_repository, document_repository, job_repository
 from app.schemas.chat import SearchRequest
 from app.services import storage_service
@@ -175,10 +177,12 @@ def recognize(case):
     doc, run = extract(case.scanned, True)
     run.update(document=case.name, category=case.category, style=case.style)
     recognized = defaultdict(list)
+    run["orientation"] = []
     if doc:
         assert doc.processing_metadata["local_ocr_pages"] == [
             label.page for label in case.pages if label.scanned
         ]
+        run["orientation"] = doc.processing_metadata.get("local_ocr_details", [])
         for block in doc.blocks:
             if block.metadata.get("extraction") == "local_ocr":
                 recognized[block.page_number].append(block.content)
@@ -192,6 +196,89 @@ def recognize(case):
         score_page(label, " ".join(recognized[label.page])) for label in case.pages if label.scanned
     ]
     return run
+
+
+def heldout_measurements():
+    positives = []
+    for fixture in positive_cases():
+        result = recognize(fixture.case)
+        result["expected_rotation"] = fixture.expected_rotation
+        result["sha256"] = sha256(fixture.case.scanned).hexdigest()
+        result["labels"] = [asdict(label) for label in fixture.case.pages]
+        orientations = result["orientation"]
+        result["correct_rotation"] = bool(
+            orientations and orientations[0]["rotation"] == fixture.expected_rotation
+        )
+        positives.append(result)
+    native = []
+    for name, pdf in native_cases():
+        document, run = extract(pdf, True)
+        native.append(
+            {
+                "name": name,
+                "sha256": sha256(pdf).hexdigest(),
+                "native_success": document is not None,
+                "ocr_triggered": bool(run["ocr_page_ms"]),
+            }
+        )
+    return {"positive": positives, "native": native}
+
+
+def _max_worker_child(data, tessdata, bge, output):
+    settings.embedding_provider = "bge"
+    settings.local_ocr_enabled = True
+    settings.local_ocr_tessdata_dir = tessdata
+    settings.bge_artifact_dir = bge
+    with ExitStack() as stack:
+        pipeline = IsolatedPipeline(stack)
+        job = pipeline.make_job("maximum_workload", "scanned", data)
+        result = pipeline.ingest(job)
+        metadata = pipeline.docs[job["document_id"]]["metadata"]
+        peak = getattr(psutil.Process().memory_info(), "peak_wset", None)
+        result.update(
+            peak_rss_mib=peak / MIB if peak else None,
+            orientation=metadata["local_ocr_details"],
+            raster_pixels_per_page=2778 * 2778,
+        )
+        output.send(result)
+
+
+def max_worker_sample(tessdata, bge):
+    # Ten distinct pages near the per-page limit. Rotate the actual
+    # pixels in the source PDF so all four candidates are exercised.
+    with pymupdf.open() as fixture:
+        for index in range(10):
+            with pymupdf.open() as source:
+                page = source.new_page(width=1000, height=1000)
+                page.insert_text((65, 115), f"Warehouse load test page {index + 1}", fontsize=32)
+                page.insert_text(
+                    (65, 180), "The carrier received the package at the service desk.", fontsize=26
+                )
+                image = page.get_pixmap(dpi=200)
+                output = fixture.new_page(width=1000, height=1000)
+                output.insert_image(output.rect, pixmap=image, rotate=180)
+        data = fixture.tobytes(deflate=True)
+    ctx = multiprocessing.get_context("spawn")
+    receive, send = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_max_worker_child, args=(data, tessdata, bge, send), daemon=True)
+    started = perf_counter()
+    child.start()
+    send.close()
+    try:
+        child.join(settings.processing_timeout_seconds)
+        if child.exitcode != 0 or not receive.poll():
+            raise RuntimeError(f"Maximum OCR workload did not complete. Exit code {child.exitcode}")
+        result = receive.recv()
+        result.update(
+            spawn_elapsed_ms=(perf_counter() - started) * 1000,
+            fixture_bytes=len(data),
+            hard_deadline_seconds=settings.processing_timeout_seconds,
+        )
+        return result
+    finally:
+        _stop_child(child)
+        child.close()
+        receive.close()
 
 
 def recognition_summary(runs):
@@ -283,7 +370,7 @@ class IsolatedPipeline:
     def object_info(self, path, user_id, **_):
         return {"owner_id": user_id, "metadata": {"size": len(self.data[path]), "mimetype": PDF}}
 
-    def finish(self, job, *, chunks, **_):
+    def finish(self, job, *, chunks, metadata, **_):
         if not self.finish_allowed:
             return False
         doc_id, generation = job["document_id"], job["attempt_id"]
@@ -294,6 +381,7 @@ class IsolatedPipeline:
             "user_id": job["user_id"],
             "title": job["title"],
             "file_path": job["file_path"],
+            "metadata": metadata,
         }
         self.docs[doc_id] = doc
         for chunk in chunks:
@@ -674,11 +762,15 @@ def run(args):
     # All scan styles, with identical inputs in each comparison.
     subset = list({case.style: case for case in reversed(cases)}.values())
     report["dpi"] = {}
-    for dpi in (150, 200, 300):
+    for dpi in (200,) if args.previous else (150, 200, 300):
         settings.local_ocr_dpi = dpi
         raw = [recognize(case) for case in subset]
         report["dpi"][str(dpi)] = {"summary": recognition_summary(raw), "raw": raw}
     settings.local_ocr_dpi = 200
+    if args.previous:
+        if args.output.resolve() == args.previous.resolve():
+            raise ValueError("Use a separate output file for the corrected benchmark.")
+        report["heldout"] = heldout_measurements()
     baselines = []
     baseline_commit = "353c932"
     baseline_source = subprocess.check_output(
@@ -706,7 +798,7 @@ def run(args):
     }
 
     print("OCR extraction and DPI comparison complete", flush=True)
-    synthetic_negatives = list(negative_cases())
+    synthetic_negatives = [*negative_cases(), *unreadable_cases()]
     with ExitStack() as stack:
         pipeline = IsolatedPipeline(stack)
         start = perf_counter()
@@ -761,8 +853,23 @@ def run(args):
             getattr(psutil.Process().memory_info(), "peak_wset", 0) / MIB or None
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.previous:
+        report["previous_commit"] = json.loads(args.previous.read_text(encoding="utf-8"))[
+            "tested_commit"
+        ]
+        print("Measuring ten-page workload in a fresh supervised process", flush=True)
+        try:
+            report["max_worker"] = max_worker_sample(
+                settings.local_ocr_tessdata_dir, settings.bge_artifact_dir
+            )
+        except RuntimeError as exc:
+            report["max_worker"] = {"error": str(exc)}
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    if args.plots:
+    if args.plots and args.previous:
+        from ocr_followup_charts import plot_comparison
+
+        plot_comparison(json.loads(args.previous.read_text(encoding="utf-8")), report, args.plots)
+    elif args.plots:
         charts(report, args.plots)
     print(f"Wrote results for {len(cases)} documents to {args.output}")
 
@@ -774,4 +881,5 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--plots", type=Path)
     parser.add_argument("--fixtures", type=Path)
+    parser.add_argument("--previous", type=Path, help="Baseline JSON for the 200-DPI follow-up")
     run(parser.parse_args())

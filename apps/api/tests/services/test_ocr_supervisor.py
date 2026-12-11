@@ -25,7 +25,7 @@ def _synthetic_ocr_job(job):
         time.sleep(60)
 
     if job["block"]:
-        pymupdf.Page.get_textpage_ocr = blocked
+        pymupdf.Pixmap.pdfocr_tobytes = blocked
     with pymupdf.open() as source, pymupdf.open() as scan:
         page = source.new_page(width=270, height=360)
         page.insert_text((25, 55), "Synthetic recovery HARBOR 5921", fontsize=13)

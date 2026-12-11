@@ -34,3 +34,54 @@ jobs:
         with:
           name: ocr-tests
           path: ${{ runner.temp }}/ocr-tests.xml
+  standalone:
+    if: github.repository == 'aryxn-builds/DocuMind-AI' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.118.0
+      - name: Start disposable local services
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends tesseract-ocr-eng postgresql-client
+          docker run -d --name ocr-qdrant -p 127.0.0.1:6333:6333 qdrant/qdrant:v1.19.0 > /dev/null
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:6333/readyz > /dev/null
+          supabase init > "$RUNNER_TEMP/ocr-supabase-init.log" 2>&1
+          if ! supabase start -x studio,imgproxy,realtime,edge-runtime,logflare,vector,mailpit,postgres-meta,supavisor > "$RUNNER_TEMP/ocr-supabase-start.log" 2>&1; then
+            grep -Ei 'error|failed|unhealthy|permission|migration|unknown' "$RUNNER_TEMP/ocr-supabase-start.log" | tail -20 || true
+            exit 1
+          fi
+          supabase status -o env > "$RUNNER_TEMP/ocr-supabase.env"
+      - name: Check real SQL, storage, worker and vector boundaries
+        run: |
+          set -euo pipefail
+          umask 077
+          source "$RUNNER_TEMP/ocr-supabase.env"
+          for key in "$SERVICE_ROLE_KEY" "$ANON_KEY" "$DB_URL"; do echo "::add-mask::$key"; done
+          for suite in supabase/tests/*.sql; do
+            psql -X "$DB_URL" -v ON_ERROR_STOP=1 -f "$suite" > /dev/null
+            echo "Passed $(basename "$suite")"
+          done
+          cd apps/api
+          python -m pip install -r requirements.txt
+          python -m scripts.prepare_bge "$RUNNER_TEMP/ocr-model"
+          export SUPABASE_URL="$API_URL" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" SUPABASE_ANON_KEY="$ANON_KEY"
+          export QDRANT_URL=http://127.0.0.1:6333 EMBEDDING_PROVIDER=bge BGE_ARTIFACT_DIR="$RUNNER_TEMP/ocr-model"
+          export INGESTION_EXECUTION_MODE=dedicated_worker QUOTA_ENABLED=true BGE_ALLOW_UPLOADS=true
+          export LOCAL_OCR_ENABLED=true LANGFUSE_TRACING_ENABLED=false PYTHONPATH="$PWD"
+          export LOCAL_OCR_TESSDATA_DIR="$(dirname "$(find /usr/share/tesseract-ocr -name eng.traineddata -print -quit)")"
+          python benchmarks/ocr_service_qualification.py | tee "$RUNNER_TEMP/ocr-service-qualification.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: ocr-standalone-evidence
+          path: ${{ runner.temp }}/ocr-service-qualification.json

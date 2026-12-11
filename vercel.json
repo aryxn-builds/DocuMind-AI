@@ -4,7 +4,8 @@
       "feature/secure-functionality-restoration": false,
       "feature/public-release-qualification": false,
       "docs/final-evaluation": false,
-      "feature/local-ocr-lab": false
+      "feature/local-ocr-lab": false,
+      "feature/vercel-ocr-qualification": false
     }
   },
   "ignoreCommand": "test \"$(git log -1 --format=%s)\" = 'Evaluation docs [skip vercel]' && git diff --quiet 91c49f7e8cae1ebb7681ad4d643e1859eb10c7fa HEAD -- :/ :!/README.md :!/vercel.json :!/apps/web/vercel.json || exit 1"

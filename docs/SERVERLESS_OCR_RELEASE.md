@@ -33,6 +33,12 @@ GitHub listed zero remaining Codespaces. Vercel confirmed deletion of all three 
 
 To reproduce the successful service boundary, apply all migrations to a disposable Supabase instance with private Storage and disposable Qdrant. Run `python benchmarks/serverless_ingestion_qualification.py` from `apps/api` with the disposable credentials and pinned BGE files. The script drives queue claims, OCR and retrieval with synthetic documents. Run the API and SQL regressions against the same checkout. The public release still requires successful authenticated HTTPS from Vercel to private Storage and the database, Vercel cross-instance concurrency, a hard function termination with automatic replay, cancellation during OCR, real dispatched recovery, and browser qualification through the hosted worker and approved answer provider.
 
+## Hosted environment follow-up
+
+The read-only account audit found that both active Supabase Free projects back deployed applications with recent application activity. A separate hosted staging project would require a freed Free slot and operator approval. No backup, pause, credential change, migration, or production canary was performed. The OCR feature branch explicitly opts out of Vercel Git deployments while the release decision is open. [Supabase Free project limits](https://supabase.com/docs/guides/platform/billing-on-supabase) · [Vercel branch deployment controls](https://vercel.com/docs/project-configuration/git-configuration)
+
+The current worker is unsuitable for a synthetic-only canary on the live database. Its queue RPCs use the project-wide service role, and enabling the current policy switches admission for all eligible BGE users. A tightly isolated canary needs a separate opt-in policy keyed to one synthetic tenant, a separate authenticated worker principal, a private canary bucket, and a precreated Qdrant collection with expiring collection-scoped access. A protected preview must check the synthetic identity before serving canary upload, chat, or retrieval routes. [Supabase API key privileges](https://supabase.com/docs/guides/getting-started/api-keys) · [Qdrant granular access](https://qdrant.tech/documentation/deploy-and-scale/access-control/)
+
 ## Deployment candidate and rollback
 
 1. Apply the additive migrations on an approved environment with the policy disabled. Confirm the current RLS and service-role boundaries, index profiles, `pg_net`, Supabase Vault, `pgcrypto`, and `pg_cron`. The code and database availability contracts must be deployed together.

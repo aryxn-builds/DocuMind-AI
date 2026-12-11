@@ -129,3 +129,10 @@ The unchanged 60-page set reached 0.086% CER and 100% Recall@10 with all 40 phys
 A temporary task launched under the real operator and verified the pinned OCR and BGE assets in the qualified Python environment. Scheduler recorded exit 17 and did not retry within 135 seconds. The original task's only trigger is interactive operator logon, and its file was created after the current session began. No Windows-reachable isolated services were available. The temporary task and marker files were removed. The release decision remains **NO-GO**. [Operational results and prerequisite](OCR_WINDOWS_OPERATIONAL_GATE.md)
 
 **What is the distinction between launch and recovery?** A successful task trigger proves the execution principal and environment can launch a process. Recovery also requires observing a new worker attempt after interruption and confirming that the old lease cannot publish.
+
+## Final OCR operational qualification
+
+A 2-core Codespace ran the pinned disposable Supabase and Qdrant stack over authenticated private forwarding. All six SQL suites passed. Under the approved Windows operator, the temporary scheduled supervisor restarted the actual worker 2.09 seconds after a controlled exit. The previous Scheduler-only trial had no retry in 135 seconds. After natural lease expiry, the replacement published a new generation, retrieved the physical page 2 citation and rejected the old attempt. Tenant isolation, cancellation and deferred deletion passed. The operator task, credentials, tunnel and Codespace were removed. Additional infrastructure cost was ₹0. The decision is **GO** for controlled rollout pending separate production authorization. [Final results and rollback](OCR_FINAL_RELEASE_GATE.md)
+
+- **Why use both a supervisor and a lease?** The supervisor restores process availability. The database lease and generation prevent a returning stale attempt from publishing.
+- **Why verify vector deletion separately from retrieval?** Removing the published generation immediately prevents authoritative retrieval. Deferred cleanup allows in-flight attempts to drain before the worker removes physical vectors.

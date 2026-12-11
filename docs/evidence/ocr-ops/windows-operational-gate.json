@@ -1,0 +1,90 @@
+{
+  "tested_commit": "bf31a673273fee399ace3fdb587cf7c3eac73d9c",
+  "operator_task": {
+    "name": "DocuMind Admitted BGE Worker",
+    "security_descriptor_owner_matches_operator": true,
+    "principal_sid_matches_operator": true,
+    "logon_type": "Interactive",
+    "run_level": "Limited",
+    "state": "Ready",
+    "trigger": "enabled logon for task owner",
+    "on_demand_allowed": true,
+    "start_when_available": true,
+    "requires_network": false,
+    "requires_idle": false,
+    "blocked_on_battery": false,
+    "multiple_instances": "IgnoreNew",
+    "interpreter": "C:/Python314/pythonw.exe",
+    "interpreter_version": "3.14.4",
+    "executable_present": true,
+    "launcher_present": true,
+    "launcher_invokes_ingestion_module": true,
+    "working_directory_present": true,
+    "scheduler_restart_count": 0,
+    "scheduler_restart_interval": null,
+    "scheduler_execution_time_limit_iso": "PT0S",
+    "last_result_before": "0x41303",
+    "last_result_after": "0x41303",
+    "last_run_placeholder": "1999-11-30T00:00:00+05:30",
+    "next_run": null,
+    "missed_run_count": 0,
+    "scheduler_operational_history_enabled": false,
+    "security_logon_audit_access": "unavailable",
+    "task_file_created_utc": "2026-12-09T15:59:51.1171843Z",
+    "task_file_last_write_utc_before_and_after": "2026-12-09T15:59:51.1186130Z",
+    "current_operator_shell_started_utc": "2026-12-09T09:14:01.1625297Z",
+    "current_boot_utc": "2026-12-09T09:13:37.0442620Z",
+    "operation": "read-only inspection"
+  },
+  "scheduled_probe": {
+    "scope": "Network-free scheduling probe with the qualified virtual environment",
+    "launch": "PASS",
+    "automatic_restart": "FAIL",
+    "direct_scheduler_stop": "BLOCKED",
+    "operator_matched": true,
+    "trigger": "one-time",
+    "trigger_time_utc": "2026-12-11T08:04:46.6903575Z",
+    "retry_count": 1,
+    "retry_interval_seconds": 60,
+    "retry_observation_window_seconds": 135,
+    "second_start_observed": false,
+    "controlled_exit_code": 17,
+    "controlled_exit_utc": "2026-12-11T08:04:48.355740Z",
+    "scheduler_result_after_retry_window": "0x11",
+    "python": "3.14.4",
+    "pymupdf": "2.2",
+    "onnxruntime": "1.32.0",
+    "verified_asset_digests_sha256": {
+      "eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+      "bge-small.onnx": "828e1496d7fabb79cfa4dcd84fa38625c0d3d21da474a00f08db0f559940cf35",
+      "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"
+    }
+  },
+  "windows_standalone_services": {
+    "docker_runtime_available": false,
+    "wsl_installed": false,
+    "loopback_tcp": {
+      "6333": false,
+      "47521": false,
+      "54321": false
+    },
+    "codespaces_access": {
+      "http_status": 403,
+      "required_scope": "codespace",
+      "scope_granted": false
+    },
+    "integration": "BLOCKED",
+    "scheduled_ocr_job_publication_and_retrieval": "BLOCKED",
+    "job_interruption_expiry_stale_generation_and_vector_cleanup": "BLOCKED",
+    "service_fixtures_created": 0
+  },
+  "temporary_resources": {
+    "task_unregistered": true,
+    "matching_temporary_tasks": 0,
+    "remaining_probe_processes": 0,
+    "probe_scripts_and_markers_removed": true
+  },
+  "additional_cost_inr": 0,
+  "production_changed": false,
+  "release_decision": "NO-GO"
+}

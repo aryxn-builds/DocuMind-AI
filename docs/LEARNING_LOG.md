@@ -123,3 +123,9 @@ The unchanged 60-page set reached 0.086% CER and 100% Recall@10 with all 40 phys
 - **What separates local success from release approval?** Synthetic accuracy, worker account execution, service integration, and the scheduled or hosted acceptance each test a different boundary.
 
 [Follow-up measurements, remaining gates and reproduction](OCR_BENCHMARK_V2.md)
+
+## Windows OCR operational gate
+
+A temporary task launched under the real operator and verified the pinned OCR and BGE assets in the qualified Python environment. Scheduler recorded exit 17 and did not retry within 135 seconds. The original task's only trigger is interactive operator logon, and its file was created after the current session began. No Windows-reachable isolated services were available. The temporary task and marker files were removed. The release decision remains **NO-GO**. [Operational results and prerequisite](OCR_WINDOWS_OPERATIONAL_GATE.md)
+
+**What is the distinction between launch and recovery?** A successful task trigger proves the execution principal and environment can launch a process. Recovery also requires observing a new worker attempt after interruption and confirming that the old lease cannot publish.

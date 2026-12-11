@@ -34,7 +34,9 @@ class InvalidDocument(Exception):
 
 
 class ProcessingOrchestrator:
-    def __init__(self, embedding_service: EmbeddingProvider | None = None) -> None:
+    def __init__(self, embedding_service: EmbeddingProvider | None = None, *, job_store=job_repository,
+                 download: Callable[[dict], bytes] | None = None, vectors: QdrantService | None = None,
+                 max_pages: int | None = None, max_chunks: int | None = None) -> None:
         self.local_embeddings = settings.embedding_provider == "bge"
         self.vision_service = None if self.local_embeddings else VisionEnrichmentService()
         self.chunker = Chunker()
@@ -42,34 +44,22 @@ class ProcessingOrchestrator:
         self.embedding_service = embedding_service or (
             configured_embeddings() if self.local_embeddings else EmbeddingService()
         )
-        self.qdrant_service = QdrantService(BGE) if self.local_embeddings else QdrantService()
+        self.qdrant_service = vectors or (QdrantService(BGE) if self.local_embeddings else QdrantService())
+        self.job_store = job_store
+        self.download = download or self._download
+        self.max_pages = min(settings.max_pages, max_pages or settings.max_pages)
+        self.max_chunks = max_chunks
 
-    def run(self, job: dict, *, cancelled: Callable[[], bool] | None = None) -> None:
+    @staticmethod
+    def _download(job: dict) -> bytes:
         document_id, user_id = job["document_id"], job["user_id"]
-        generation = uuid.UUID(job["attempt_id"])
         file_type, path = job["file_type"], job["file_path"]
-        job_started = time.monotonic()
-
-        def checkpoint() -> None:
-            if cancelled is not None and cancelled():
-                raise LeaseLost
-
-        def stage(name: str) -> None:
-            checkpoint()
-            if not job_repository.progress(job, name):
-                raise LeaseLost
-            logger.info("ingestion.stage job=%s stage=%s", job["job_id"], name)
-
-        stage("downloading")
-        if file_type not in ALLOWED_MIME_TYPES.values() or (self.local_embeddings and file_type.startswith("image/")):
-            raise InvalidDocument
         try:
             storage_service.require_document_path(path, user_id=user_id, document_id=document_id)
         except storage_service.InvalidStoragePath:
             raise InvalidDocument from None
         expected_size = job["file_size_bytes"]
-        max_size = settings.max_file_size_mb * 1024**2
-        if not 0 < expected_size <= max_size:
+        if not 0 < expected_size <= settings.max_file_size_mb * 1024**2:
             raise InvalidDocument
         obj = storage_service.get_uploaded_object(path, user_id=user_id, document_id=document_id)
         if obj is None:
@@ -89,6 +79,28 @@ class ProcessingOrchestrator:
             after_download = storage_service.get_uploaded_object(path, user_id=user_id, document_id=document_id)
             if after_download is None or storage_service.object_version(after_download) != version:
                 raise InvalidDocument
+        return data
+
+    def run(self, job: dict, *, cancelled: Callable[[], bool] | None = None) -> None:
+        document_id, user_id = job["document_id"], job["user_id"]
+        generation = uuid.UUID(job["attempt_id"])
+        file_type, path = job["file_type"], job["file_path"]
+        job_started = time.monotonic()
+
+        def checkpoint() -> None:
+            if cancelled is not None and cancelled():
+                raise LeaseLost
+
+        def stage(name: str) -> None:
+            checkpoint()
+            if not self.job_store.progress(job, name):
+                raise LeaseLost
+            logger.info("ingestion.stage job=%s stage=%s", job["job_id"], name)
+
+        stage("downloading")
+        if file_type not in ALLOWED_MIME_TYPES.values() or (self.local_embeddings and file_type.startswith("image/")):
+            raise InvalidDocument
+        data = self.download(job)
 
         stage("parsing")
         parse_started = time.monotonic()
@@ -99,8 +111,8 @@ class ProcessingOrchestrator:
                         raise InvalidDocument
                     image.verify()
             adapter = get_adapter(document_id, user_id, path, file_type, job["title"])
-            if cancelled is not None and isinstance(adapter, PdfAdapter):
-                document = adapter.parse(data, checkpoint=checkpoint)
+            if isinstance(adapter, PdfAdapter) and (cancelled is not None or self.max_pages < settings.max_pages):
+                document = adapter.parse(data, checkpoint=checkpoint, max_pages=self.max_pages)
             else:
                 document = adapter.parse(data)
         except RuntimeError as exc:
@@ -112,7 +124,7 @@ class ProcessingOrchestrator:
         except (ValueError, OSError, Image.DecompressionBombError) as exc:
             raise InvalidDocument from exc
         del data
-        if not 0 < document.page_count <= settings.max_pages:
+        if not 0 < document.page_count <= self.max_pages:
             raise InvalidDocument
         logger.info(
             "ingestion.parsed job=%s pages=%s duration_ms=%.2f",
@@ -134,7 +146,7 @@ class ProcessingOrchestrator:
 
         stage("chunking")
         chunks = self.chunker.chunk(document)
-        if not chunks:
+        if not chunks or (self.max_chunks is not None and len(chunks) > self.max_chunks):
             raise InvalidDocument
 
         stage("summarizing")
@@ -174,7 +186,7 @@ class ProcessingOrchestrator:
         )
 
         stage("persisting")
-        if not job_repository.finish(
+        if not self.job_store.finish(
             job,
             chunks=chunk_repository.chunk_records(chunks),
             pages=document.page_count,

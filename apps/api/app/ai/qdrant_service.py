@@ -43,11 +43,15 @@ class QdrantService:
     COLLECTION_NAME = GEMINI.collection
     VECTOR_SIZE = GEMINI.dimension
 
-    def __init__(self, profile: EmbeddingProfile = GEMINI, *, client: QdrantClient | None = None):
+    def __init__(self, profile: EmbeddingProfile = GEMINI, *, client: QdrantClient | None = None,
+                 collection: str | None = None):
+        if collection is not None and client is None:
+            raise ValueError("A collection override requires an explicit client.")
         self.profile = profile
-        self.COLLECTION_NAME = profile.collection
+        self.COLLECTION_NAME = collection or profile.collection
         self.VECTOR_SIZE = profile.dimension
         self.client = client
+        self._owns_connection = client is None
         self._initialized = False
 
     def _connect(self) -> None:
@@ -83,7 +87,8 @@ class QdrantService:
                 logger.error(
                     f"[QDRANT] initialization_failed error_type={type(e).__name__}",
                 )
-                self.client = None
+                if self._owns_connection:
+                    self.client = None
                 raise
 
     # ------------------------------------------------------------------

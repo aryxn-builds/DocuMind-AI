@@ -17,7 +17,7 @@ async function run() {
         select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),
                         nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid
       $$;
-      create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,owner_id text);
+      create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text,owner_id text,metadata jsonb);
       alter table storage.objects enable row level security;
       create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       create function storage.foldername(text) returns text[] language sql as $$select string_to_array($1,'/')$$;

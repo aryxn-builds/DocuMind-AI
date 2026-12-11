@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "date_ist": "2026-12-11",
+  "base_commit": "001cf724dbac676c7d9d67d853c030b2b9e47bf5",
+  "release_decision": "NO-GO",
+  "hosted_activation_authorized": false,
+  "hosted_changes": 0,
+  "additional_cost_inr": 0,
+  "codespaces_created": 0,
+  "migration_sha256": {
+    "20261212100000_ocr_synthetic_canary.sql": "c83004b642e22d148f7119b12c47be065a55976dae6b218ca5caa40307bcaa5b",
+    "20261212101500_ocr_synthetic_canary_dispatch.sql": "4588778fcc03df6767117e4bacb732a9631666d467a870bdeb9ee848654290b1"
+  },
+  "local_verification": {
+    "api_passed": 197,
+    "api_skipped": 9,
+    "prior_vercel_probe_suite_repeated": false,
+    "isolated_sql_suites_passed": 8,
+    "new_canary_api_tests_passed": 5,
+    "javascript_syntax_checked": true,
+    "staged_entry": "api/canary.py",
+    "staged_files": 68,
+    "staged_source_and_language_bytes": 4754256,
+    "staged_function_limit_seconds": 150,
+    "hosted_package_and_runtime_verified": false
+  },
+  "enforced_limits": {
+    "default_off": true,
+    "synthetic_browser_identities": 1,
+    "restricted_worker_identities": 1,
+    "compute_slots": 1,
+    "document_reservations": 8,
+    "processing_attempts": 12,
+    "attempts_per_document": 3,
+    "cleanup_attempts_per_document": 3,
+    "maximum_document_bytes": 2097152,
+    "maximum_pdf_pages": 10,
+    "maximum_window_minutes": 40,
+    "checkpoint_deadline_seconds": 120,
+    "scheduled_wakeups": 24,
+    "wake_cooldown_seconds": 60,
+    "llm_reservations": 8,
+    "llm_cooldown_seconds": 65,
+    "maximum_llm_completion_tokens": 512
+  },
+  "read_only_allowance_checks": {
+    "vercel": {
+      "plan": "hobby",
+      "overage": "blocked",
+      "rolling_active_cpu_hours": {"used": 0.1857397222222222, "limit": 4},
+      "rolling_provisioned_memory_gb_hours": {"used": 0.95305728, "limit": 360},
+      "rolling_invocations": {"used": 6648, "limit": 1000000},
+      "fast_origin_transfer_gb": {"used": 0.028226689, "limit": 10},
+      "fast_data_transfer_gb": {"used": 0.238653094, "limit": 100}
+    },
+    "supabase": {
+      "plan": "free",
+      "database_bytes": 16307891,
+      "storage_object_bytes": 14243789,
+      "auth_accounts": 23,
+      "auth_jwt_seconds": 3600,
+      "egress_headroom_verified": false,
+      "pg_cron_installed": false,
+      "pg_net_installed": false
+    },
+    "qdrant_account_capacity_verified": false,
+    "groq_account_remaining_limits_verified": false
+  },
+  "pending": [
+    "Hosted change approval and remaining provider account checks",
+    "Real Vercel authentication to Supabase, private Storage and restricted Qdrant",
+    "Hosted worker timeout, separate-instance contention and automatic replay",
+    "Hosted cancellation, deletion, configured LLM answers and physical citations",
+    "Normal application hosted regression and runtime usage and security evidence"
+  ]
+}

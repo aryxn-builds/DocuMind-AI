@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DocuMind OCR qualification</title>
+  <link rel="stylesheet" href="/api/canary?action=style">
+  <script defer src="/api/canary?action=script"></script>
+</head>
+<body>
+  <main>
+    <h1>DocuMind OCR qualification</h1>
+    <form id="upload">
+      <label for="file">Synthetic PDF or DOCX</label>
+      <input id="file" type="file" accept=".pdf,.docx" required>
+      <button>Upload</button>
+    </form>
+    <p id="status" role="status"></p>
+    <ul id="documents" aria-label="Canary documents"></ul>
+  </main>
+</body>
+</html>

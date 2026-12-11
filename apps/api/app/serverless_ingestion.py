@@ -18,7 +18,8 @@ LEASE_SECONDS = 45
 encoder = BgeEmbeddingService(fetch_pinned_artifact)
 
 
-def _keep_lease(job: dict, stop: Event, lost: Event) -> None:
+def _keep_lease(job: dict, stop: Event, lost: Event, heartbeat=None) -> None:
+    renew = heartbeat or job_repository.heartbeat
     expires = monotonic() + LEASE_SECONDS
     interval = LEASE_SECONDS / 3
     while not stop.wait(interval):
@@ -27,7 +28,7 @@ def _keep_lease(job: dict, stop: Event, lost: Event) -> None:
             lost.set()
             return
         try:
-            if not job_repository.heartbeat(job, lease_seconds=LEASE_SECONDS):
+            if not renew(job, lease_seconds=LEASE_SECONDS):
                 lost.set()
                 return
         except Exception as error:

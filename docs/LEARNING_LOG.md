@@ -164,3 +164,9 @@ The public release is **NO-GO** until the private worker transport and hosted re
 ### Hosted environment audit
 
 Both active Free Supabase projects have deployed consumers and recent application activity. The audit used read-only SQL and service counts without reading document contents. A canary on a shared project needs a tenant-bound processing policy and scoped credentials because the current candidate uses the project-wide service role. The qualification branch opts out of Vercel Git deployments for review. The public release remains **NO-GO**. [Release gates and canary constraints](SERVERLESS_OCR_RELEASE.md)
+
+### Synthetic hosted canary preparation
+
+The prepared preview uses separate browser and worker identities, a digest allowlist, a private bucket, and one collection-scoped Qdrant key. Its durable queue distinguishes the lease from the compute slot, and canonical SQL evidence supplies the physical page for the answer citation. The normal BGE worker keeps its existing queue. The previous 150-second Vercel function limit still applies. The canary reduces the window to 40 minutes and adds a 120-second processing checkpoint limit, eight document reservations and twelve attempts.
+
+The local API run passed 197 tests with nine skipped. All eight isolated SQL suites passed, including simulated expiry, replay, cancellation and scope denial. Local staging succeeded. No hosted changes were made. The hosted decision is **NO-GO** until scope approval and current account capacity checks pass. The rollback begins by disabling the policy and unscheduling the single canary job. [Exact approval scope, hosted tests, rollback and interview questions](OCR_HOSTED_CANARY.md)

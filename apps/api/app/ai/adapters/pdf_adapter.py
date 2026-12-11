@@ -33,7 +33,8 @@ class PdfAdapter(BaseAdapter):
     # median body font size are treated as headings.
     HEADING_SCALE_THRESHOLD = 1.15
 
-    def parse(self, file_bytes: bytes, *, checkpoint: Callable[[], None] | None = None) -> NormalizedDocument:
+    def parse(self, file_bytes: bytes, *, checkpoint: Callable[[], None] | None = None,
+              max_pages: int | None = None) -> NormalizedDocument:
         try:
             import pymupdf as fitz  # PyMuPDF
         except ImportError as exc:
@@ -49,7 +50,7 @@ class PdfAdapter(BaseAdapter):
         try:
             doc = fitz.open(stream=file_bytes, filetype="pdf")
             page_count = len(doc)
-            if page_count > settings.max_pages:
+            if page_count > min(settings.max_pages, max_pages or settings.max_pages):
                 raise ValueError("PDF exceeds the configured page limit.")
             logger.info(
                 f"[PROCESSING] pdf_adapter.opened pages={page_count}"
@@ -59,6 +60,8 @@ class PdfAdapter(BaseAdapter):
             # Collect all font sizes across the document to derive a body size baseline.
             all_font_sizes: list[float] = []
             for page in doc:
+                if checkpoint is not None:
+                    checkpoint()
                 for block in page.get_text("dict", flags=fitz.TEXT_PRESERVE_WHITESPACE)["blocks"]:
                     if block["type"] == 0:  # text block
                         for line in block.get("lines", []):

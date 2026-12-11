@@ -1,0 +1,7 @@
+body { color: #1d2633; background: #f4f6f8; font: 1rem/1.6 system-ui, sans-serif; }
+main { width: min(44rem, 94vw); margin: 3rem auto; }
+form, li { display: grid; gap: .65rem; padding: 1rem; background: white; border: 1px solid #ccd6e0; border-radius: .45rem; }
+ul { display: grid; gap: 1rem; list-style: none; padding: 0; }
+button { justify-self: start; border: 1px solid #284c71; border-radius: .3rem; background: #284c71; color: white; padding: .35rem .85rem; font: inherit; }
+input { font: inherit; }
+blockquote { margin: 0; padding-left: .8rem; border-left: .2rem solid #72879b; }

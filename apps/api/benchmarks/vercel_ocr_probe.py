@@ -12,7 +12,6 @@ from threading import Lock
 from time import monotonic, process_time, sleep
 from traceback import extract_tb
 from urllib.error import HTTPError
-from urllib.request import urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,21 +19,7 @@ TESSDATA = ROOT / "tessdata"
 ENGLISH_SHA256 = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
 PROBE_MAX_DURATION_SECONDS = 150
 PROBE_LOCK = Lock()
-ARTIFACT_BYTES = {"bge-small.onnx": 133_093_490, "tokenizer.json": 711_396}
 encoder = None
-
-
-def fetch_artifact(name: str) -> bytes:
-    from app.ai.embedding_profile import BGE_ARTIFACTS, BGE_REVISION
-
-    source, _ = BGE_ARTIFACTS[name]
-    expected_size = ARTIFACT_BYTES[name]
-    url = f"https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/{BGE_REVISION}/{source}"
-    with urlopen(url, timeout=60) as response:
-        artifact = response.read(expected_size + 1)
-    if len(artifact) != expected_size:
-        raise ValueError("Pinned BGE artifact size does not match")
-    return artifact
 
 
 def synthetic_pdf() -> bytes:
@@ -79,7 +64,7 @@ def qualify(fixture: str) -> dict:
     import pymupdf
 
     from app.ai.adapters.pdf_adapter import PdfAdapter
-    from app.ai.bge_embedding import BgeEmbeddingService
+    from app.ai.bge_embedding import BgeEmbeddingService, fetch_pinned_artifact
     from app.ai.chunker import Chunker
     from app.ai.embedding_profile import BGE
     from app.core.config import settings
@@ -109,7 +94,7 @@ def qualify(fixture: str) -> dict:
         raise ValueError("Synthetic physical page assertion failed")
 
     cold_model = encoder is None
-    candidate_encoder = BgeEmbeddingService(fetch_artifact) if cold_model else encoder
+    candidate_encoder = BgeEmbeddingService(fetch_pinned_artifact) if cold_model else encoder
     embed_started = monotonic()
     indexed = candidate_encoder.embed(chunks)
     query = candidate_encoder.embed_query("What is the reference code?")

@@ -14,6 +14,7 @@ Tradeoffs vs Docling:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from app.core.config import settings
 import uuid
@@ -32,7 +33,7 @@ class PdfAdapter(BaseAdapter):
     # median body font size are treated as headings.
     HEADING_SCALE_THRESHOLD = 1.15
 
-    def parse(self, file_bytes: bytes) -> NormalizedDocument:
+    def parse(self, file_bytes: bytes, *, checkpoint: Callable[[], None] | None = None) -> NormalizedDocument:
         try:
             import pymupdf as fitz  # PyMuPDF
         except ImportError as exc:
@@ -77,9 +78,11 @@ class PdfAdapter(BaseAdapter):
             heading_threshold = median_font_size * self.HEADING_SCALE_THRESHOLD
 
             # The existing worker deadline also bounds the in-process OCR engine.
-            ocr_budget = OcrBudget() if settings.embedding_provider == 'bge' and settings.local_ocr_enabled else None
+            ocr_budget = OcrBudget(checkpoint) if settings.embedding_provider == 'bge' and settings.local_ocr_enabled else None
             ocr_details = []
             for page_num, page in enumerate(doc, start=1):
+                if checkpoint is not None:
+                    checkpoint()
                 page_rect = page.rect  # page dimensions for bbox normalisation
                 page_w = page_rect.width or 1.0
                 page_h = page_rect.height or 1.0

@@ -21,9 +21,9 @@ import re
 from uuid import UUID
 from datetime import UTC, datetime, timedelta
 
-from supabase import Client, create_client
+from supabase import Client
 
-from app.core.config import settings
+from app.core.backend_io import backend_client
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ def _get_admin_client() -> Client:
     Returns a Supabase client authenticated with the service role key.
     This client bypasses RLS and must only be used server-side.
     """
-    return create_client(settings.supabase_url, settings.supabase_service_role_key)
+    return backend_client()
 
 
 def build_storage_path(user_id: str, document_id: str, sanitized_filename: str) -> str:

@@ -4,8 +4,10 @@ from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
 from threading import Lock
+from urllib.error import URLError
+from urllib.request import urlopen
 
-from app.ai.embedding_profile import BGE, BGE_ARTIFACTS
+from app.ai.embedding_profile import BGE, BGE_ARTIFACTS, BGE_REVISION
 from app.ai.models import Chunk
 from app.core.config import settings
 
@@ -82,6 +84,21 @@ class BgeEmbeddingService:
             # Embed the exact bounded excerpt persisted as citation evidence.
             vectors.extend(zip(batch, self._encode([chunk.content[:1200].strip() for chunk in batch]), strict=True))
         return vectors
+
+
+def fetch_pinned_artifact(name: str) -> bytes:
+    sizes = {"bge-small.onnx": 133_093_490, "tokenizer.json": 711_396}
+    source, _ = BGE_ARTIFACTS[name]
+    expected = sizes[name]
+    url = f"https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/{BGE_REVISION}/{source}"
+    try:
+        with urlopen(url, timeout=30) as response:
+            artifact = response.read(expected + 1)
+    except URLError:
+        raise ConnectionError("Pinned BGE artifact host unavailable") from None
+    if len(artifact) != expected:
+        raise ValueError("Pinned BGE artifact size does not match")
+    return artifact
 
 
 bge_embeddings = BgeEmbeddingService()

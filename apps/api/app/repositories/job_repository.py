@@ -54,13 +54,13 @@ def claim() -> dict | None:
     return _rpc("claim_admitted_bge" if settings.embedding_provider == "bge" else "claim", **params)
 
 
-def heartbeat(job: dict) -> bool:
+def heartbeat(job: dict, *, lease_seconds: int | None = None) -> bool:
     return (
         _rpc(
             "heartbeat_bge_migration" if job.get("embedding_migration") else "heartbeat",
             p_job=job["job_id"],
             p_attempt=job["attempt_id"],
-            p_lease_seconds=settings.ingestion_lease_seconds,
+            p_lease_seconds=lease_seconds if lease_seconds is not None else settings.ingestion_lease_seconds,
         )
         is True
     )
@@ -105,6 +105,18 @@ def claim_cleanup() -> dict | None:
 
 def acknowledge_cleanup(task_id: str) -> None:
     _client().table("ingestion_vector_cleanup").delete().eq("id", task_id).execute()
+
+
+def advertise_serverless_worker() -> bool:
+    return _rpc("serverless_advertise") is True
+
+
+def claim_serverless() -> dict | None:
+    return _rpc("serverless_claim")
+
+
+def release_serverless(attempt_id: str) -> None:
+    _rpc("serverless_release", p_attempt=attempt_id)
 
 
 def latest_statuses(user_id: str, document_ids: list[str]) -> dict[str, dict]:

@@ -13,7 +13,7 @@ from vercel_ocr_probe import ENGLISH_SHA256, PROBE_MAX_DURATION_SECONDS
 API_ROOT = Path(__file__).resolve().parents[1]
 
 
-def stage(destination: Path, english: Path) -> None:
+def stage(destination: Path, english: Path, *, worker: bool = False) -> None:
     with english.open("rb") as language_data:
         if file_digest(language_data, "sha256").hexdigest() != ENGLISH_SHA256:
             raise ValueError("Unexpected English language artifact checksum")
@@ -33,8 +33,10 @@ def stage(destination: Path, english: Path) -> None:
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(API_ROOT / relative, target)
+    entry = "api/ingest.py" if worker else "api/probe.py"
+    entry_source = "vercel/ingest.py" if worker else "benchmarks/vercel_ocr_probe.py"
     for source, relative in (
-        (API_ROOT / "benchmarks/vercel_ocr_probe.py", "api/probe.py"),
+        (API_ROOT / entry_source, entry),
         (english, "tessdata/eng.traineddata"),
     ):
         target = destination / relative
@@ -49,7 +51,7 @@ def stage(destination: Path, english: Path) -> None:
         "framework": None,
         "fluid": True,
         "functions": {
-            "api/probe.py": {
+            entry: {
                 "maxDuration": PROBE_MAX_DURATION_SECONDS,
                 "includeFiles": "{app,tessdata}/**",
             },
@@ -62,8 +64,9 @@ def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="New directory outside the deployed application")
     parser.add_argument("english", type=Path, help="Verified eng.traineddata input file")
+    parser.add_argument("--worker", action="store_true", help="Stage only the real ingestion handler")
     args = parser.parse_args()
-    stage(args.destination, args.english)
+    stage(args.destination, args.english, worker=args.worker)
 
 
 if __name__ == "__main__":

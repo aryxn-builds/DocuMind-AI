@@ -4,14 +4,16 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from io import BytesIO
 
 from PIL import Image
 
 from app.ai.adapters.factory import get_adapter
+from app.ai.adapters.pdf_adapter import PdfAdapter
 from app.ai.chunker import Chunker
 from app.ai.embedding_profile import BGE
-from app.ai.embedding_service import EmbeddingService, configured_embeddings
+from app.ai.embedding_service import EmbeddingProvider, EmbeddingService, configured_embeddings
 from app.ai.qdrant_service import QdrantService
 from app.ai.summarization_service import SummarizationService
 from app.ai.vision_service import VisionEnrichmentService
@@ -32,21 +34,28 @@ class InvalidDocument(Exception):
 
 
 class ProcessingOrchestrator:
-    def __init__(self) -> None:
+    def __init__(self, embedding_service: EmbeddingProvider | None = None) -> None:
         self.local_embeddings = settings.embedding_provider == "bge"
         self.vision_service = None if self.local_embeddings else VisionEnrichmentService()
         self.chunker = Chunker()
         self.summarization_service = None if self.local_embeddings else SummarizationService()
-        self.embedding_service = configured_embeddings() if self.local_embeddings else EmbeddingService()
+        self.embedding_service = embedding_service or (
+            configured_embeddings() if self.local_embeddings else EmbeddingService()
+        )
         self.qdrant_service = QdrantService(BGE) if self.local_embeddings else QdrantService()
 
-    def run(self, job: dict) -> None:
+    def run(self, job: dict, *, cancelled: Callable[[], bool] | None = None) -> None:
         document_id, user_id = job["document_id"], job["user_id"]
         generation = uuid.UUID(job["attempt_id"])
         file_type, path = job["file_type"], job["file_path"]
         job_started = time.monotonic()
 
+        def checkpoint() -> None:
+            if cancelled is not None and cancelled():
+                raise LeaseLost
+
         def stage(name: str) -> None:
+            checkpoint()
             if not job_repository.progress(job, name):
                 raise LeaseLost
             logger.info("ingestion.stage job=%s stage=%s", job["job_id"], name)
@@ -90,8 +99,13 @@ class ProcessingOrchestrator:
                         raise InvalidDocument
                     image.verify()
             adapter = get_adapter(document_id, user_id, path, file_type, job["title"])
-            document = adapter.parse(data)
+            if cancelled is not None and isinstance(adapter, PdfAdapter):
+                document = adapter.parse(data, checkpoint=checkpoint)
+            else:
+                document = adapter.parse(data)
         except RuntimeError as exc:
+            if isinstance(exc.__cause__, LeaseLost):
+                raise exc.__cause__ from None
             if isinstance(exc.__cause__, ImportError):
                 raise
             raise InvalidDocument from exc

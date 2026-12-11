@@ -7,6 +7,7 @@ import math
 import re
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -41,7 +42,8 @@ class OcrConfigurationError(ImportError):
 
 
 class OcrBudget:
-    def __init__(self):
+    def __init__(self, checkpoint: Callable[[], None] | None = None):
+        self.checkpoint = checkpoint
         self.pages = 0
         self.attempts = 0
         self.recognition_pixels = 0
@@ -70,6 +72,8 @@ class OcrBudget:
         self.recognition_pixels += pixels
 
     def check_time(self):
+        if self.checkpoint is not None:
+            self.checkpoint()
         if self.started is not None:
             if time.monotonic() - self.started > settings.local_ocr_budget_seconds:
                 raise ValueError("PDF exceeds local OCR time budget.")

@@ -1,0 +1,41 @@
+{
+  "corrected_tested_application_commit": "84475555dab93ba1a03e62055dc5fcd7e80c15d5",
+  "baseline_tested_application_commit": "ec237b7785fc2a8827f1bc90c1b269d506f6b359",
+  "interpreter": "CPython 3.14.4",
+  "isolated_executor_matches_task_principal": true,
+  "live_task_started_or_modified": false,
+  "task": {
+    "trigger": "interactive logon",
+    "restart_count": 0,
+    "last_result": "0x41303"
+  },
+  "english_traineddata_sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+  "recovery_after_timeout_seconds": 4.668,
+  "corrected_maximum_workload": {
+    "raster_pixels_per_page": 7717284,
+    "pages": 10,
+    "recognition_attempts": 40,
+    "correction_degrees": 180,
+    "fixture_bytes": 542408,
+    "parse_ms": 17580.216100002872,
+    "pipeline_ms": 18180.46500001219,
+    "cpu_ms": 17875,
+    "peak_working_set_mib": 598.88671875,
+    "spawn_through_exit_ms": 21045.42149999179,
+    "hard_deadline_seconds": 300,
+    "vector_mode": "Qdrant Local with fixture storage and repository calls"
+  },
+  "baseline_maximum_workload": {
+    "raster_pixels_per_page": 7717284,
+    "pages": 10,
+    "rotation_correction": false,
+    "fixture_bytes": 542408,
+    "parse_ms": 2940.335299994331,
+    "pipeline_ms": 3625.1243999868166,
+    "cpu_ms": 3671.875,
+    "peak_working_set_mib": 587.51171875,
+    "spawn_through_exit_ms": 6405.132699990645,
+    "hard_deadline_seconds": 300,
+    "vector_mode": "Qdrant Local with fixture storage and repository calls"
+  }
+}

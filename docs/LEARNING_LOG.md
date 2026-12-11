@@ -111,3 +111,15 @@ The Windows lab exercised hybrid PDF extraction with PyMuPDF/Tesseract, bounded 
 The 60-page corpus measured 8.56% CER and 13.48% WER at 200 DPI. Sideways pages returned alphanumeric text while losing all labeled terms, so successful processing alone could not qualify content. Local OCR retrieval reached 90% Recall@10 and verified 36 physical-page citations out of 40 positive questions. The Windows timeout and recovery test, full API suite, six SQL regressions, and 21 browser checkpoints passed.
 
 The decision is **NO-GO** for production enablement. A standalone-server integration and a verified Windows operator profile remain release gates. Roll back through the existing worker drain and restart flow with the OCR flag off. Additional infrastructure cost was ₹0. [OCR results, reproduction and interview questions](OCR_BENCHMARK.md) · [Release and rollback sequence](LOCAL_OCR_LAB.md)
+
+## Local OCR blocker resolution
+
+Render once at 200 DPI, run embedded Tesseract, and try the remaining quarter turns only if the upright reading does not meet the stronger readability threshold. The score uses English word matches, function words and readable characters. Large image coverage with small margin text or an unreliable hidden layer selects full-page fallback. This keeps the physical page and avoids concatenating a native layer with its OCR copy.
+
+The unchanged 60-page set reached 0.086% CER and 100% Recall@10 with all 40 physical-page evidence checks. It recovered all six sideways pages. The extra candidates increased document extraction p95 from 2.04 s to 7.61 s. A fresh corrected worker under the scheduled owner used 598.89 MiB RSS on ten near-limit pages, versus 587.51 MiB for a separate baseline process. An unreadable candidate fails before publication. Roll back by draining the worker and disabling OCR via the existing flag.
+
+- **Why prefer an embedded engine here?** It avoids a separate executable and calls on the Windows worker. The Python integration gives no native confidence output, so the release uses measurable vocabulary and layout signals.
+- **How do you bound recovery cost?** Render once, keep the page and pixel caps, count up to four recognition attempts per page, check the shared elapsed budget, and retain the supervisor's hard deadline.
+- **What separates local success from release approval?** Synthetic accuracy, worker account execution, service integration, and the scheduled or hosted acceptance each test a different boundary.
+
+[Follow-up measurements, remaining gates and reproduction](OCR_BENCHMARK_V2.md)

@@ -1,0 +1,12 @@
+{
+  "tested_commit": "bde6f12729311d2aa1a2d1160c57e51088f02de1",
+  "driver": "linux",
+  "publication_retrieval_and_page_2_citation": true,
+  "cancellation_and_expired_lease_fencing": true,
+  "fresh_attempt_after_expiry": true,
+  "restart_recovery": true,
+  "invalid_scan_no_partial_vectors": true,
+  "tenant_isolation": true,
+  "deletion_removes_storage_and_defers_vector_cleanup": true,
+  "worker_removes_vectors_after_cleanup_due": true
+}

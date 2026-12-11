@@ -152,3 +152,11 @@ The isolated Vercel Python preview ran the existing Tesseract pipeline and pinne
 - **What proves this runs without the laptop worker?** The function constructs its own synthetic PDF, recognizes it and encodes the resulting text on Vercel. The test client sends only a fixture selector and authentication.
 - **Why do you still need lease fencing after platform timeouts?** The platform handles process lifetime. PostgreSQL decides whether the old attempt may publish, whether the job can be reclaimed, and which generation a recruiter can retrieve.
 - **Why retain the existing embedding profile?** Loading the same verified bytes from memory and from a file yielded identical vectors on the comparison set. Changing model, pooling or normalization would require new compatibility evidence and could require a separate vector generation.
+
+## Serverless OCR integration and browser qualification
+
+Vercel now has a signed ingestion entry point that invokes the existing durable processing pipeline. A database-owned slot caps OCR at one attempt across workers. A separate lease fences publication and a bounded `pg_net` dispatcher can wake the queue. The existing parser, private Storage identity, BGE profile, Qdrant and physical citation checks are reused. The policy defaults to disabled.
+
+The disposable Codespace passed seven SQL suites, 200 API tests and the real Chromium workflow for native, scanned, rotated and mixed PDFs. Mixed evidence landed on physical page 2. The browser used the signed handler on Codespace loopback and deterministic generation from actual retrieved evidence. The preview rejected a request with an invalid signature in 12 ms. The signed request failed at its first database RPC in 2.932 s. These preview measurements ended before OCR, so the separate 19.36 s compute result remains the hosted OCR measurement. GitHub reported USD 0 net after cleanup.
+
+The public release is **NO-GO** until the private worker transport and hosted retry gates pass. Rollback after a separately authorized launch would stop Cron, disable the policy, drain or fence active leases, and restore the prior worker route. The integration branch remains local for review. [Release gates, rollback and interview questions](SERVERLESS_OCR_RELEASE.md) · [Machine-readable evidence](evidence/ocr-ops/serverless-ocr-integration.json)

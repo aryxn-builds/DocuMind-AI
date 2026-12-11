@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "qualification_date_ist": "2026-12-11",
+  "base_commit": "9e83f9628c46098f99341e4ea2187333dbd4caed",
+  "integration_commit": "8d732bbd687a9f285a9a29f6862d69e9c8271dbb",
+  "release_decision": "NO-GO",
+  "release_blocker": "Vercel could not authenticate to the disposable Supabase API through GitHub's private port forwarding. The signed request failed on the first database RPC.",
+  "environments": {
+    "isolated_data": ["Supabase CLI", "Supabase private Storage", "Qdrant"],
+    "browser_and_worker": "GitHub Codespace loopback, using the signed Vercel handler",
+    "preview_worker": "Vercel Hobby Fluid Compute",
+    "synthetic_documents_only": true,
+    "laptop_worker_or_personal_tunnel_used_in_browser_flow": false,
+    "live_services_modified": false,
+    "main_modified": false,
+    "pull_request_opened": false
+  },
+  "regressions": {
+    "api_windows_passed": 207,
+    "api_linux_passed": 200,
+    "sql_suites_passed": 7,
+    "browser_fixture_checkpoints_passed": 21,
+    "pip_audit_disposable_environment_known_advisories": 0,
+    "npm_audit_omit_dev_vulnerabilities": 0
+  },
+  "browser": {
+    "engine": "Chromium via Playwright",
+    "verified_supabase_login": true,
+    "stages": ["upload", "queued", "ready", "question", "answer", "physical citation", "reload", "delete"],
+    "cases": [
+      {"document": "scanned PDF", "physical_page": 1},
+      {"document": "rotated PDF", "physical_page": 1},
+      {"document": "mixed PDF", "physical_page": 2},
+      {"document": "native PDF", "physical_page": 1}
+    ],
+    "captcha": "synthetic browser fixture",
+    "answer_generation": "deterministic test provider using actual retrieved evidence",
+    "delivery": "explicit signed wake from the test driver"
+  },
+  "service_checks": {
+    "private_storage_retrieval_inside_codespace": "pass",
+    "anonymous_private_forward_rejected": "pass",
+    "cross_port_cookie_rejected": "pass",
+    "native_pdf_and_docx_ingestion": "pass",
+    "parallel_claims_across_tenants_one_slot": "pass",
+    "simulated_lease_expiry_and_replay": "pass",
+    "old_attempt_heartbeat_and_publish_rejected": "pass",
+    "queued_cancellation": "pass",
+    "unreadable_input_without_published_vectors": "pass",
+    "tenant_isolation": "pass",
+    "storage_and_vector_deletion": "pass",
+    "pg_net_vault_hmac_and_cooldown": "pass in rolled-back transaction",
+    "pinned_bge_sha256_and_in_memory_loading": "pass in Codespace and prior Vercel compute qualification",
+    "unauthorized_vercel_wake": "pass",
+    "private_vercel_database_and_storage_transport": "blocked at first database RPC",
+    "concurrent_vercel_instances": "unverified",
+    "forced_vercel_termination_and_automatic_durable_replay": "unverified",
+    "cancellation_during_ocr": "unverified",
+    "live_cron_pg_net_delivery_and_recovery": "unverified",
+    "runtime_security_on_vercel": "unverified",
+    "public_browser_through_vercel_and_hosted_answer_provider": "unverified"
+  },
+  "vercel_observability": {
+    "sample_scope": "latest disposable integration preview, retained Hobby log window",
+    "sample_count": 2,
+    "samples": [
+      {"http_status": 401, "start_type": "cold", "duration_ms": 12, "active_cpu_ms": 9, "peak_memory_mb": 165},
+      {"http_status": 503, "start_type": "hot", "duration_ms": 2932, "active_cpu_ms": 1884, "peak_memory_mb": 698}
+    ],
+    "completed_ocr_invocations_in_sample": 0,
+    "model_download_bytes_in_sample": 0,
+    "integration_provisioned_memory_delta_gb_hours": null,
+    "pinned_model_and_tokenizer_bytes_per_complete_cold_load": 133804886,
+    "prior_compute_evidence": "vercel-ocr-qualification.json"
+  },
+  "free_tier": {
+    "paid_upgrade_or_payment_card_used": false,
+    "additional_cost_inr": 0,
+    "vercel_hobby_preflight": {
+      "active_cpu_used_seconds": 570,
+      "active_cpu_allowance_seconds": 14400,
+      "provisioned_memory_used_gb_hours": 0.83,
+      "provisioned_memory_allowance_gb_hours": 360,
+      "invocations_used_approximate": 6600,
+      "invocations_allowance": 1000000
+    },
+    "github_codespaces_preflight": {
+      "payment_method_on_file": false,
+      "two_core_machine_hours_used": 3.22022,
+      "storage_gb_months_used": 0.008342834
+    },
+    "github_codespaces_after_cleanup": {
+      "two_core_machine_hours_used": 4.22022,
+      "storage_gb_months_used": 0.011008303,
+      "reported_net_usd": 0,
+      "reporting_may_lag": true
+    },
+    "implemented_admission_defaults": {
+      "enabled": false,
+      "global_active_ocr_slots": 1,
+      "attempts_per_rolling_30_days": 60,
+      "per_user_attempts_per_rolling_day": 3,
+      "wakeups_per_rolling_hour": 12,
+      "wakeups_per_rolling_30_days": 240,
+      "wake_cooldown_seconds": 60,
+      "function_timeout_seconds": 150,
+      "slot_expiration_seconds": 155,
+      "lease_expiration_seconds": 45
+    },
+    "limitation": "Database quotas bound admitted work and database dispatch. The Python HMAC check occurs after Vercel invocation."
+  },
+  "cleanup": {
+    "codespaces_remaining": 0,
+    "approved_integration_previews_removed_and_verified_absent": 3,
+    "remaining_final_integration_bypass_entries": 0,
+    "disposable_service_credentials_invalidated_by_environment_deletion": true
+  }
+}

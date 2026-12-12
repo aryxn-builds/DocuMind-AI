@@ -207,6 +207,70 @@ The lab used Redis 7.4.12, Python 3.13.18, Redis-py 8.2.0, real Qdrant and an is
 
 [Qualification report and interview Q&A](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/docs/REDIS_CACHE_BENCHMARK.md) · [Implementation](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/app/services/redis_cache.py) · [Raw results](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.json) · [Comparison charts](https://github.com/aryxn-builds/DocuMind-AI/blob/ed47dc88d67f91cdca36bb0c7ffb5c589eadba4f/apps/api/benchmarks/results/redis_cache_benchmark.png) · [Passing CI](https://github.com/aryxn-builds/DocuMind-AI/actions/runs/48567865200)
 
+## OCR — Experimental Implementation & Serverless Qualification
+
+### Capabilities
+
+- CPU-based Tesseract OCR with automatic per-page detection of native text or the need for OCR.
+- Scanned, rotated, and mixed-content PDF processing with page-aware chunking and citations to physical PDF pages.
+- Pinned BGE-small-en-v1.5 embeddings using ONNX Runtime.
+- Durable ingestion with lease fencing and bounded resource consumption.
+- Experimental serverless OCR and embedding execution on Vercel Hobby.
+
+### Accuracy and retrieval benchmarks
+
+Recognition was measured across 60 OCR pages. Retrieval and citation scores use 40 labeled questions.
+
+| Metric | Result |
+| --- | ---: |
+| Benchmark OCR pages | 60 |
+| Character accuracy | 99.914% |
+| Character Error Rate | 0.086% |
+| Word Error Rate | 0.582% |
+| Exact numeric field accuracy | 89.29% |
+| Recall@5 | 100% |
+| MRR@10 | 1.00 |
+| nDCG@10 | 1.00 |
+| Correct physical page citations | 40/40 |
+| Sideways page recovery | 6/6 |
+
+### Optimization results
+
+| Metric | Baseline | Optimized |
+| --- | ---: | ---: |
+| Character Error Rate | 8.560% | 0.086% |
+| Word Error Rate | 13.481% | 0.582% |
+| Character accuracy | 91.440% | 99.914% |
+| Recall@5 | 90% | 100% |
+| Correct physical page citations | 36/40 | 40/40 |
+
+![OCR benchmark comparison showing recognition errors, preserved evidence, extraction latency, and retrieval scores](https://raw.githubusercontent.com/aryxn-builds/DocuMind-AI/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/evidence/ocr-v2/ocr-followup-comparison.png)
+
+[Baseline report](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/OCR_BENCHMARK.md) · [Optimized benchmark report](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/OCR_BENCHMARK_V2.md) · [Raw benchmark results](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/apps/api/benchmarks/results/ocr_benchmark_v2.json)
+
+### Performance
+
+The local figures measure extraction at 200 DPI. The Vercel figures measure isolated compute with staged input. Handler timings exclude Storage, Qdrant, and queue round trips. The cold-model result measures model loading inside an already initialized function instance.
+
+| Metric | Result |
+| --- | ---: |
+| Local OCR per page, p50 | 306 ms |
+| Local OCR per page, p95 | 1,399 ms |
+| Local OCR extraction throughput | 87.3 pages/min |
+| Vercel mixed PDF, cold model | 2.809 s |
+| Vercel mixed PDF, warm model | 1.465 s |
+| Vercel ten inverted scanned pages | 19.364 s |
+| Vercel peak function memory | 1,410 MB / 2,048 MB |
+| Additional infrastructure spending | ₹0 |
+
+[Vercel compute qualification](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/VERCEL_OCR_QUALIFICATION.md) · [Raw Vercel measurements](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/evidence/ocr-ops/vercel-ocr-qualification.json)
+
+### Release status
+
+**Experimental implementation and isolated qualification are complete. Public release remains NO-GO.** Serverless OCR compute was validated on Vercel. Complete hosted ingestion, automatic durable replay, and a real browser-to-LLM workflow remain unverified. OCR is disabled in the live production application.
+
+Development is frozen locally on `feature/vercel-ocr-qualification` at `ac9e2e1`. The linked GitHub snapshot contains the published benchmark and qualification evidence. Accuracy and retrieval results are specific to the controlled English-document fixture corpus and do not establish performance on arbitrary real-world documents. [Published feature-branch snapshot](https://github.com/aryxn-builds/DocuMind-AI/tree/38f2706afb06e01af3ab06c83fc108ccf20c315e) · [Integration qualification report](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/SERVERLESS_OCR_RELEASE.md) · [Raw integration evidence](https://github.com/aryxn-builds/DocuMind-AI/blob/38f2706afb06e01af3ab06c83fc108ccf20c315e/docs/evidence/ocr-ops/serverless-ocr-integration.json)
+
 ## Hosted verification and evaluation limits
 
 | Check (10 December 2026) | Observed result |

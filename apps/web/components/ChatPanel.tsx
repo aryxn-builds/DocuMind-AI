@@ -51,7 +51,11 @@ type SseEvent =
   | { kind: 'citations'; citations: Citation[] }
   | { kind: 'progress'; stage: ProgressStage }
   | { kind: 'done' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; retryAfter: number }
+
+function retrySeconds(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 86400 ? value : 0
+}
 
 function extractSseEvents(buf: string): { events: SseEvent[]; remaining: string } {
   const events: SseEvent[] = []
@@ -88,7 +92,7 @@ function extractSseEvents(buf: string): { events: SseEvent[]; remaining: string 
         } else if (parsed.type === 'progress' && Object.hasOwn(progressLabels, parsed.stage)) {
           events.push({ kind: 'progress', stage: parsed.stage as ProgressStage })
         } else if (parsed.error) {
-          events.push({ kind: 'error', message: String(parsed.error) })
+          events.push({ kind: 'error', message: String(parsed.error), retryAfter: retrySeconds(parsed.retry_after) })
         } else if (parsed.type === 'chunk' || parsed.content !== undefined) {
           // Backend emits { type: "chunk", content: "..." }
           const content = String(parsed.content ?? '')
@@ -126,12 +130,19 @@ export function ChatPanel({
   const messages = thread?.id === activeConversationId ? thread.messages : EMPTY_MESSAGES
   const [input, setInput] = useState('')
   const [composerError, setComposerError] = useState('')
+  const [retry, setRetry] = useState<{ until: number; seconds: number } | null>(null)
+  useEffect(() => {
+    if (!retry) return
+    const timer = setTimeout(() => setRetry(null), Math.max(0, retry.until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [retry])
   const [historyFailure, setHistoryFailure] = useState<string | null>(null)
   const [historyAttempt, setHistoryAttempt] = useState(0)
   const [isStreaming, setIsStreaming] = useState(false)
   const [progress, setProgress] = useState('Connecting')
   const streamAbort = useRef<AbortController | null>(null)
   const streamConversation = useRef<string | null>(null)
+  const selectedConversation = useRef(activeConversationId)
   useEffect(() => () => streamAbort.current?.abort(), [])
   const [autoScroll, setAutoScroll] = useState(true)
   const [answerDepth, setAnswerDepth] = useState<'low' | 'medium' | 'high'>('medium')
@@ -159,6 +170,7 @@ export function ChatPanel({
   const composerReady = documentReady && (!activeConversationId || thread?.id === activeConversationId)
 
   useEffect(() => {
+    selectedConversation.current = activeConversationId
     if (streamAbort.current && streamConversation.current !== activeConversationId) streamAbort.current.abort()
   }, [activeConversationId])
 
@@ -247,7 +259,7 @@ export function ChatPanel({
   // This is a safety net only — the normal path is streaming content directly.
   // ---------------------------------------------------------------------------
   const fetchConversationFallback = useCallback(
-    async (conversationId: string, question: string, signal: AbortSignal) => {
+    async (conversationId: string, requestId: string, signal: AbortSignal) => {
       try {
         const res = await fetch(`${API_URL}/api/v1/conversations/${conversationId}`, {
           signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
@@ -256,10 +268,10 @@ export function ChatPanel({
         })
         if (res.ok) {
           const data = await res.json()
-          if (signal.aborted) return
+          if (signal.aborted) return false
           const msgs: Message[] = data.messages || []
-          if (msgs.at(-1)?.role === 'assistant' && msgs.at(-1)?.content.trim()
-              && msgs.at(-2)?.role === 'user' && msgs.at(-2)?.content === question) {
+          const index = msgs.findIndex(message => message.id === requestId && message.role === 'user')
+          if (index >= 0 && msgs[index + 1]?.role === 'assistant' && msgs[index + 1]?.content.trim()) {
             setThread(prev => {
               if (prev?.id !== conversationId) return prev
               // Safety guard: only replace if we don't already have an assistant response with content
@@ -269,11 +281,13 @@ export function ChatPanel({
               }
               return { id: conversationId, messages: msgs }
             })
+            return true
           }
         }
       } catch {
-        return
+        return false
       }
+      return false
     },
     [API_URL]
   )
@@ -284,7 +298,7 @@ export function ChatPanel({
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault()
-      if (!composerReady || !input.trim() || isStreamingRef.current) return
+      if (!composerReady || !input.trim() || isStreamingRef.current || (retry && retry.until > Date.now())) return
 
       let currentConvoId = activeConversationId
       isStreamingRef.current = true
@@ -337,6 +351,7 @@ export function ChatPanel({
       if (!currentConvoId) return
       const streamConversationId = currentConvoId
       const userMessage = input.trim()
+      const requestId = crypto.randomUUID()
       history.current.delete(streamConversationId)
       setInput('')
 
@@ -345,7 +360,7 @@ export function ChatPanel({
         id: streamConversationId,
         messages: [
           ...(prev?.id === streamConversationId ? prev.messages : []),
-          { role: 'user', content: userMessage },
+          { id: requestId, role: 'user', content: userMessage },
           { role: 'assistant', content: '' },
         ],
       }))
@@ -357,6 +372,7 @@ export function ChatPanel({
       let firstChunkLogged = false
       let assistantContent = ''
       let rejection: string | undefined
+      let delay = 0
 
       try {
         const response = await fetch(
@@ -370,6 +386,7 @@ export function ChatPanel({
             },
             body: JSON.stringify({
               query: userMessage,
+              request_id: requestId,
               document_id: documentId,
               answer_depth: answerDepth,
             }),
@@ -381,15 +398,10 @@ export function ChatPanel({
             401: 'Your session expired. Sign in again to continue.',
             403: 'Chat is unavailable. Check Privacy settings.',
             404: 'This conversation or document is unavailable. Open the document from your library.',
-            429: 'Chat is busy or your request limit was reached. Try again shortly.',
+            429: 'The application’s chat request or active stream limit was reached.',
             503: 'Document chat is temporarily unavailable. Try again shortly.',
           }[response.status as 401 | 403 | 404 | 429 | 503] ?? 'Chat could not start. Please try again.'
-          const retryAfter = response.headers.get('Retry-After')
-          if (response.status === 429 && retryAfter && /^\d{1,5}$/.test(retryAfter)) {
-            const seconds = Number(retryAfter)
-            const wait = seconds <= 60 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`
-            rejection = `Chat is rate limited. Try again in about ${wait}.`
-          }
+          delay = retrySeconds(Number(response.headers.get('Retry-After')))
           throw new Error(`Backend returned ${response.status}`)
         }
 
@@ -425,7 +437,6 @@ export function ChatPanel({
 
           let text = ''
           let citations: Message['citations']
-          let streamError: string | undefined
           for (const event of events) {
             if (event.kind === 'chunk') {
               if (!firstChunkLogged) {
@@ -438,19 +449,17 @@ export function ChatPanel({
             } else if (event.kind === 'citations') {
               citations = event.citations
             } else if (event.kind === 'error') {
-              streamError = event.message
-              readerDone = true
+              rejection = event.message
+              delay = event.retryAfter
               break
             } else if (event.kind === 'done') {
               console.log(`[PERF_CHAT] stream_completed_ms=${Math.round(performance.now() - t_send)}`)
             }
           }
           assistantContent += text
-          if (streamError) {
-            const notice = `? ${streamError}`
-            text += assistantContent ? `\n\n${notice}` : notice
-            assistantContent += notice
+          if (rejection) {
             await reader.cancel().catch(() => {})
+            throw new Error('Chat rejected')
           }
           if (text || citations) {
             setThread(prev => {
@@ -468,33 +477,23 @@ export function ChatPanel({
         }
 
         // The server persists a verified answer before it sends text.
-        if (!controller.signal.aborted && assistantContent === '' && currentConvoId) {
-          await fetchConversationFallback(currentConvoId, userMessage, controller.signal)
-          setThread(prev => {
-            if (prev?.id !== streamConversationId || prev.messages.at(-1)?.content.trim()) return prev
-            return { id: prev.id, messages: [...prev.messages.slice(0, -1),
-              { role: 'assistant', content: 'No answer arrived. Please send your question again.' }] }
-          })
-        }
+        if (!assistantContent) throw new Error('No answer arrived')
 
       } catch (e) {
         if (!controller.signal.aborted && !rejection) console.error('[CHAT] stream interrupted', e instanceof Error ? e.name : 'error')
 
-        if (!rejection && !controller.signal.aborted && assistantContent === '') {
-          await fetchConversationFallback(streamConversationId, userMessage, controller.signal)
-        }
+        if (!rejection && !controller.signal.aborted && !assistantContent
+            && await fetchConversationFallback(streamConversationId, requestId, controller.signal)) return
+        if (assistantContent || (controller.signal.aborted && selectedConversation.current !== streamConversationId)) return
         setThread(prev => {
-          if (prev?.id !== streamConversationId) return prev
-          const next = [...prev.messages]
-          const last = next[next.length - 1]
-          if (last?.role === 'assistant' && last.content === '') {
-            next[next.length - 1] = {
-              ...last,
-              content: rejection ?? (controller.signal.aborted ? 'Response cancelled.' : 'Chat was interrupted. Please try again.'),
-            }
-          }
-          return { id: streamConversationId, messages: next }
+          if (prev?.id !== streamConversationId || prev.messages.at(-2)?.id !== requestId) return prev
+          return { id: streamConversationId, messages: prev.messages.slice(0, -2) }
         })
+        const message = rejection ?? (controller.signal.aborted ? 'Response cancelled.'
+          : e instanceof DOMException && e.name === 'TimeoutError' ? 'Chat timed out.' : 'Chat was interrupted.')
+        if (delay) setRetry({ until: Date.now() + delay * 1000, seconds: delay })
+        setComposerError(message)
+        setInput(current => current || userMessage)
 
       } finally {
         clearTimeout(waiting)
@@ -503,7 +502,7 @@ export function ChatPanel({
         setIsStreaming(false)
       }
     },
-    [composerReady,
+    [composerReady, retry,
       API_URL,
       answerDepth,
       activeConversationId,
@@ -642,7 +641,11 @@ export function ChatPanel({
             }}>Retry</button>
           </p>
         )}
-        {composerError && <p role="alert" className="mb-2 text-xs text-white">{composerError}</p>}
+        {composerError && <p role="alert" className="mb-2 text-xs text-white">
+          {composerError}
+          {retry && ` Try again in about ${retry.seconds <= 60
+            ? `${retry.seconds} seconds` : `${Math.ceil(retry.seconds / 60)} minutes`}.`}
+        </p>}
         <form
           onSubmit={handleSubmit}
           className="relative flex items-end gap-2 bg-[#111111] border border-[#262626] rounded-lg p-2 focus-within:border-[#404040] transition-colors"
@@ -665,7 +668,7 @@ export function ChatPanel({
           {isStreaming && <button type="button" onClick={() => streamAbort.current?.abort()} className="px-2 text-xs underline">Cancel</button>}
           <button
             type="submit"
-            disabled={!composerReady || isStreaming || !input.trim()}
+            disabled={!composerReady || isStreaming || retry !== null || !input.trim()}
             className="shrink-0 flex items-center justify-center w-7 h-7 rounded-md bg-[#FFFFFF] text-[#000000] hover:bg-[#E5E5E5] transition-colors disabled:opacity-30 disabled:hover:bg-[#FFFFFF]"
             title="Send question"
           >

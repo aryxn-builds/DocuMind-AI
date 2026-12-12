@@ -21,6 +21,13 @@ GROQ_FREE_BUDGET = {
 }
 
 
+def groq_minute_token_budget(model: str) -> int:
+    budgets = settings.provider_free_budgets
+    model_limit = budgets.get(f"groq/{model}", {}).get("tokens_per_minute", 0)
+    shared = budgets.get("groq/*")
+    return min(model_limit, shared.get("tokens_per_minute", 0)) if shared is not None else model_limit
+
+
 def groq_budget_ready() -> bool:
     policy = settings.provider_free_budgets.get(f"groq/{QUALIFIED_GROQ_MODEL}", {})
     return (settings.quota_enabled and bool(settings.groq_api_key) and settings.default_llm_provider == "groq"
@@ -32,21 +39,27 @@ def groq_budget_ready() -> bool:
 @dataclass
 class QuotaDenied(Exception):
     retry_after: int = 0
+    daily: bool = False
 
 
 def _item(key: str, period: int, units: int, ceiling: int) -> dict:
     return {"key": key, "period": period, "units": units, "ceiling": ceiling}
 
 
-def _reserve(items: list[dict]) -> None:
+def _reserve(items: list[dict], *, reservation_id: str | None = None) -> None:
     try:
-        outcome = backend_client().rpc("reserve_resources", {"p_items": items}).execute().data
+        name = "reserve_resources"
+        params = {"p_items": items}
+        if reservation_id is not None:
+            name = "reserve_generation_resources"
+            params["p_id"] = reservation_id
+        outcome = backend_client().rpc(name, params).execute().data
     except Exception as error:
         logger.warning("quota.unavailable error_type=%s", type(error).__name__)
         raise QuotaDenied from error
     if not outcome["allowed"]:
         logger.info("quota.exhausted retry_after=%s", outcome["retry_after"])
-        raise QuotaDenied(outcome["retry_after"])
+        raise QuotaDenied(outcome["retry_after"], outcome.get("daily", False))
     if outcome.get("near_limit"):
         logger.info("quota.near_limit")
 
@@ -80,7 +93,7 @@ def admit_request(operation: str, user: str, upload_bytes: int = 0) -> None:
         raise HTTPException(503, "Resource admission is temporarily unavailable.") from error
 
 
-def reserve_provider(provider: str, model: str, estimated_tokens: int, *, user_id: str | None = None) -> None:
+def reserve_provider(provider: str, model: str, estimated_tokens: int, *, user_id: str | None = None) -> str | None:
     if not settings.quota_enabled:
         return
     policy = settings.provider_free_budgets.get(f"{provider}/{model}", {})
@@ -111,10 +124,28 @@ def reserve_provider(provider: str, model: str, estimated_tokens: int, *, user_i
         daily_tokens = min(policy[keys[3]], (aggregate or policy)[keys[3]])
         prefix = f"ai:groq:user:{owner}"
         reservation.extend((
-            _item(prefix + ":requests", 86400, 1, max(1, min(8, daily_requests // 5))),
+            _item(prefix + ":requests", 86400, 1, max(1, min(20, daily_requests // 5))),
             _item(prefix + ":tokens", 86400, max(1, estimated_tokens), max(1, daily_tokens // 5)),
         ))
+        reservation_id = str(uuid4())
+        _reserve(reservation, reservation_id=reservation_id)
+        return reservation_id
     _reserve(reservation)
+    return None
+
+
+def settle_provider(
+    reservation_id: str | None, used_tokens: int, *, rejected: bool = False, dispatched: bool = True,
+) -> None:
+    if reservation_id is None:
+        return
+    try:
+        backend_client().rpc("settle_generation_resources", {
+            "p_id": reservation_id, "p_used": used_tokens, "p_rejected": rejected, "p_dispatched": dispatched,
+        }).execute()
+    except Exception as error:
+        # Missing settlement retains the full reservation.
+        logger.warning("quota.settlement_unavailable error_type=%s", type(error).__name__)
 
 
 def acquire_stream(user: str) -> str | None:

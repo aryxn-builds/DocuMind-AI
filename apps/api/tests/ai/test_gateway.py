@@ -1,10 +1,11 @@
 import asyncio
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from google.genai.errors import APIError
 
-from app.ai.gateway import AIGateway, GenerationFailure, GenerationTruncated
+from app.ai.gateway import AIGateway, GenerationFailure, GenerationTruncated, _groq_rate_limit
 
 MESSAGES = [{"role": "user", "content": "Synthetic fixture"}]
 
@@ -20,6 +21,23 @@ def gateway():
     instance.gemini_model = "primary"
     instance.gemini_fallback_model = "secondary"
     return instance
+
+
+@pytest.mark.parametrize("limit,expected", [
+    ("tokens per minute (TPM)", "provider_rate_limit"),
+    ("tokens per day (TPD)", "provider_daily_limit"),
+])
+def test_groq_limit_classification_logs_only_sanitized_fields(limit, expected, caplog):
+    from groq import RateLimitError
+
+    response = httpx.Response(429, request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions"),
+                             headers={"Retry-After": "1.25", "x-ratelimit-remaining-requests": "1000",
+                                      "x-ratelimit-remaining-tokens": "8000"})
+    error = RateLimitError("Synthetic private message", response=response,
+                           body={"code": "rate_limit_exceeded", "message": f"Limit on {limit}. Synthetic private detail."})
+    assert _groq_rate_limit(error) == (expected, 2)
+    assert "rate_limit_exceeded" in caplog.text
+    assert "Synthetic private" not in caplog.text
 
 
 @pytest.mark.asyncio

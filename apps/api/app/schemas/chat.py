@@ -100,6 +100,7 @@ class SearchResponse(BaseModel):
 # ===========================================================================
 class RagRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000, description="User question")
+    request_id: uuid.UUID | None = Field(default=None, description="Turn identifier for stream recovery")
     document_id: uuid.UUID | None = Field(default=None, description="Optional document filter for single-doc chat")
     answer_depth: Literal["low", "medium", "high"] = Field(default="medium", description="Desired answer depth")
 

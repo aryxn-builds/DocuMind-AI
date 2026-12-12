@@ -9,14 +9,12 @@ from app.services.rag_service import rag_service
 
 @pytest.fixture
 def mock_dependencies():
-    with patch("app.services.rag_service.conversation_repository") as mock_convo_repo, \
-         patch("app.services.rag_service.message_repository") as mock_msg_repo, \
+    with patch("app.services.rag_service.message_repository") as mock_msg_repo, \
          patch("app.services.rag_service.retrieval_service") as mock_retrieval, \
          patch("app.services.rag_service.gateway") as mock_gateway, \
          patch("app.services.rag_service.chunk_repository") as mock_chunk_repo:
         
         yield {
-            "convo_repo": mock_convo_repo,
             "msg_repo": mock_msg_repo,
             "retrieval": mock_retrieval,
             "gateway": mock_gateway,
@@ -29,8 +27,6 @@ async def test_rag_service_intent_broad_query(mock_dependencies):
     conversation_id = uuid.uuid4()
     request = RagRequest(query="Please summarize this entire document", answer_depth="high")
 
-    mock_dependencies["convo_repo"].get_conversation_by_id.return_value = {"id": conversation_id, "document_id": None}
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
     
     mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[], query_time_ms=10.0)
@@ -55,8 +51,6 @@ async def test_rag_service_intent_specific_query(mock_dependencies):
     conversation_id = uuid.uuid4()
     request = RagRequest(query="What is the total revenue in Q3?", answer_depth="medium")
 
-    mock_dependencies["convo_repo"].get_conversation_by_id.return_value = {"id": conversation_id, "document_id": None}
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
     
     mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[], query_time_ms=10.0)
@@ -83,13 +77,10 @@ async def test_rag_service_citations_1_based_indexing(mock_dependencies):
     chunk_id = uuid.uuid4()
     request = RagRequest(query="Tell me about X", answer_depth="low")
 
-    mock_dependencies["convo_repo"].get_conversation_by_id.return_value = {"id": conversation_id, "document_id": None}
-    current_id = uuid.uuid4()
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": current_id}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = [
         {"id": uuid.uuid4(), "role": "user", "content": "Prior question"},
         {"id": uuid.uuid4(), "role": "assistant", "content": "Unverified historical claim"},
-        {"id": current_id, "role": "user", "content": request.query},
+        {"id": uuid.uuid4(), "role": "user", "content": "Legacy failed question"},
     ]
     mock_dependencies["retrieval"].search.return_value = SearchResponse(
         results=[
@@ -153,8 +144,6 @@ async def test_rag_service_page_not_found(mock_dependencies):
     conversation_id = uuid.uuid4()
     request = RagRequest(query="what is on page 999?", answer_depth="medium")
 
-    mock_dependencies["convo_repo"].get_conversation_by_id.return_value = {"id": conversation_id, "document_id": None}
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
     
     mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[], query_time_ms=10.0)
@@ -181,7 +170,6 @@ async def test_exact_overview_regenerates_with_same_evidence(mock_dependencies, 
     conversation_id, doc_id, chunk_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     query = "tell me about the the document"
     excerpt = "The project measures irrigation water use in an urban garden."
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": uuid.uuid4()}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = []
     mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[SearchResult(
         chunk_id=chunk_id, document_id=doc_id, chunk_type="text", page_number=10,
@@ -212,14 +200,14 @@ async def test_exact_overview_regenerates_with_same_evidence(mock_dependencies, 
     assert calls[0].args[0][-1] == calls[1].args[0][-1]
     assert calls[1].kwargs["model"] == "fixture-model"
     emitted = "".join(event["content"] for event in events if event["type"] == "chunk")
-    persistence = mock_dependencies["msg_repo"].persist_verified_answer.call_args.kwargs
-    assert persistence["content"] == emitted
     assert "Unverified first draft" not in emitted
     if changed_during_repair:
-        assert persistence["provider"] == "system"
-        assert persistence["citations"] == []
-        assert "document evidence" in emitted
+        mock_dependencies["msg_repo"].persist_verified_answer.assert_not_called()
+        assert not emitted
+        assert events[-1]["code"] == "evidence_revalidation_failed"
     else:
+        persistence = mock_dependencies["msg_repo"].persist_verified_answer.call_args.kwargs
+        assert persistence["content"] == emitted
         assert emitted == "The project measures irrigation water use [Source: 1]."
         assert persistence["citations"][0]["page_number"] == 10
 
@@ -227,13 +215,11 @@ async def test_exact_overview_regenerates_with_same_evidence(mock_dependencies, 
 @pytest.mark.asyncio
 async def test_language_followup_retrieves_using_previous_question(mock_dependencies):
     owner, conversation_id, doc_id = "synthetic-user", uuid.uuid4(), uuid.uuid4()
-    message_id = uuid.uuid4()
     query = "Give me an answer in Hinglish."
-    mock_dependencies["msg_repo"].create_message.return_value = {"id": message_id}
     mock_dependencies["msg_repo"].list_messages_for_conversation.return_value = [
         {"id": uuid.uuid4(), "role": "user", "content": "What is written on page 10?"},
         {"id": uuid.uuid4(), "role": "assistant", "content": "Old answer"},
-        {"id": message_id, "role": "user", "content": query},
+        {"id": uuid.uuid4(), "role": "user", "content": "Legacy failed question"},
     ]
     mock_dependencies["retrieval"].search.return_value = SearchResponse(results=[], query_time_ms=1)
     async for _ in rag_service.stream_chat(

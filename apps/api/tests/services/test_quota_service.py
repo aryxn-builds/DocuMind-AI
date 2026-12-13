@@ -55,8 +55,9 @@ def test_bge_reserves_user_and_shared_limits_together(monkeypatch):
     first = batches[0]
     assert all(batch[:-2] == first[:-2] for batch in batches)
     assert len(first) == 10
-    assert first[-2]["ceiling"] == 8
+    assert first[-2]["ceiling"] == 20
     assert first[-1]["ceiling"] == 24_000
     assert first[-1]["units"] == 3400
     assert len({batch[-1]["key"] for batch in batches}) == 5
     assert "owner-0" not in first[-1]["key"]
+    assert len({call.kwargs["reservation_id"] for call in reserve.call_args_list}) == 5

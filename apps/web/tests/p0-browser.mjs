@@ -19,6 +19,7 @@ const accounts = new Map();
 const tokens = new Map();
 const docs = new Map();
 const conversations = new Map();
+const throttledConversations = new Set();
 const evidence = [];
 const fixtureRequests = [];
 let listRequests = 0;
@@ -192,11 +193,16 @@ async function handler(req, res) {
     const conversation = conversations.get(parts[3]);
     if (conversation?.user_id !== user.id) return reply(404, {});
     if (parts[4] === 'messages') {
-      const { query, answer_depth } = json();
+      const { query, answer_depth, request_id } = json();
       if (inferenceGrants.get(user.id) === false) return reply(403, {});
       if (query === 'Synthetic quota denial') {
-        res.setHeader('Retry-After', '15');
+        res.setHeader('Retry-After', '2');
         return reply(429, {});
+      }
+      if (query === 'Synthetic throttled request' && !throttledConversations.has(conversation.id)) {
+        throttledConversations.add(conversation.id);
+        const event = { type: 'error', code: 'provider_rate_limit', retry_after: 2, error: 'Groq is rate limiting chat.' };
+        return reply(200, `data: ${JSON.stringify(event)}\n\n`, 'text/event-stream');
       }
       lastDepth = answer_depth;
       if (query === 'Synthetic cancellation') {
@@ -204,8 +210,10 @@ async function handler(req, res) {
         return reply(503, {});
       }
       const citation = { filename: 'Synthetic study', document_id: conversation.document_id, chunk_id: randomUUID(), page_number: 1, relevance_score: 1 };
-      const answer = json().query === 'Synthetic second question' ? 'Second fixture answer.' : 'Synthetic streamed answer. [Source: 1]';
-      conversation.messages.push({ role: 'user', content: json().query }, { role: 'assistant', content: answer, citations: [citation] });
+      const answer = query === 'Synthetic second question' ? 'Second fixture answer.'
+        : query === 'Synthetic throttled request' ? 'Retry succeeded. [Source: 1]' : 'Synthetic streamed answer. [Source: 1]';
+      conversation.messages.push({ id: request_id, role: 'user', content: query },
+        { id: randomUUID(), role: 'assistant', content: answer, citations: [citation] });
       const events = [{ type: 'chunk', content: answer }, { type: 'citations', citations: [citation] }];
       return reply(200, events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n', 'text/event-stream');
     }
@@ -477,7 +485,24 @@ async function run() {
     await consent.waitFor({ state: 'hidden' });
     await owner.getByPlaceholder('Ask a question about this document...').fill('Synthetic quota denial');
     await owner.getByTitle('Send question').click();
-    await owner.getByText('Chat is rate limited. Try again in about 15 seconds.', { exact: true }).waitFor();
+    await owner.getByRole('alert').filter({ hasText: 'The application’s chat request or active stream limit was reached.' }).waitFor();
+    const draft = owner.getByPlaceholder('Ask a question about this document...');
+    assert.equal(await draft.inputValue(), 'Synthetic quota denial');
+    const send = owner.getByTitle('Send question');
+    await owner.waitForFunction(() => !document.querySelector('button[title="Send question"]')?.disabled);
+    const persistedBeforeRetry = conversations.get(ownedChat).messages.length;
+    await draft.fill('Synthetic throttled request');
+    await send.click();
+    await owner.getByRole('alert').filter({ hasText: 'Groq is rate limiting chat.' }).waitFor();
+    assert.equal(await draft.inputValue(), 'Synthetic throttled request');
+    assert.equal(await owner.getByText('Synthetic throttled request', { exact: true }).and(owner.locator('div')).count(),
+      0, 'A throttled question should live only in the draft, with no message bubble');
+    assert.equal(await send.isDisabled(), true);
+    await owner.waitForFunction(() => !document.querySelector('button[title="Send question"]')?.disabled);
+    assert.equal(conversations.get(ownedChat).messages.length, persistedBeforeRetry);
+    await send.click();
+    await owner.getByText('Retry succeeded. [Source: 1]', { exact: true }).waitFor();
+    assert.equal(conversations.get(ownedChat).messages.length, persistedBeforeRetry + 2);
     evidence.push('inference-revocation-refresh-and-quota-feedback');
     const otherEmail = `browser-other-${width}@example.test`;
     const other = await login(otherEmail, width);

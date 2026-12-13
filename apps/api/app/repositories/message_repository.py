@@ -74,11 +74,13 @@ def list_messages_for_conversation(
 
 def persist_verified_answer(
     *, user_id: str, conversation_id: uuid.UUID, content: str,
-    provider: str, model: str, citations: list[dict],
+    provider: str, model: str, citations: list[dict], turn_id: uuid.UUID, question: str,
 ) -> None:
-    _client().rpc("persist_verified_answer", {
+    _client().rpc("persist_verified_chat_turn", {
         "p_user": user_id,
         "p_conversation": str(conversation_id),
+        "p_turn": str(turn_id),
+        "p_question": question,
         "p_content": content,
         "p_metadata": {
             "provider": provider,

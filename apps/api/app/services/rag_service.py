@@ -13,30 +13,56 @@ from collections.abc import AsyncGenerator
 from contextlib import aclosing
 import time
 
-from app.ai.gateway import GenerationFailure, GenerationTruncated, gateway, generation_failure_reason
+from app.ai.gateway import GenerationTruncated, gateway, generation_failure_reason, groq_prompt_bound
 from app.ai.tracer import observe
 from app.core.config import settings
 from app.core.backend_io import blocking_io
-from app.repositories import conversation_repository, message_repository, chunk_repository
+from app.repositories import message_repository, chunk_repository
 from app.schemas.chat import RagRequest, SearchRequest, SearchResult
 from app.services.answer_format import citation_failure, format_answer, markdown_complete
-from app.services.quota_service import QUALIFIED_GROQ_MODEL
+from app.services.quota_service import QUALIFIED_GROQ_MODEL, groq_minute_token_budget
 from app.services.retrieval_service import EvidenceUnavailable, retrieval_service
 from app.ai.query_router import query_router
 
 logger = logging.getLogger(__name__)
 
 _REPAIRABLE = {"invalid_citation", "missing_citation"}
+_GENERATION_ERRORS = {
+    "application_quota": "The application's chat capacity for this minute was reached.",
+    "application_daily_limit": "The application's daily chat budget was reached.",
+    "provider_rate_limit": "Groq is rate limiting chat.",
+    "provider_daily_limit": "Groq's daily chat limit was reached.",
+    "provider_timeout": "Answer generation timed out. You can retry or ask a narrower question.",
+    "generation_input_too_large": "The question and its evidence exceed the chat input budget. Try a narrower question.",
+    "inference_authorization_required": "Review and allow Groq inference in External inference settings to start chat.",
+    "inference_authorization_unavailable": "Inference authorization could not be checked. Try again shortly.",
+    "output_truncated": "The answer reached its length limit. Try a narrower question or a higher answer depth.",
+}
+
+
+def _generation_error(error: Exception) -> dict:
+    reason = generation_failure_reason(error)
+    logger.warning("rag.answer_failed reason=%s", reason)
+    return {"type": "error", "code": reason, "retry_after": getattr(error, "retry_after", 0),
+            "error": _GENERATION_ERRORS.get(reason, "Chat generation is temporarily unavailable.")}
+
+
+def _answered_questions(history: list[dict]) -> list[str]:
+    # Older versions could save a user message even when generation failed.
+    return [question["content"] for question, answer in zip(history, history[1:])
+            if question["role"] == "user" and answer["role"] == "assistant"]
 
 
 async def _collect_draft(
     messages: list[dict[str, str]], timeout: float, *, user_id: str, model: str | None = None,
+    output_tokens: int | None = None,
 ) -> tuple[str, str, str]:
     parts = []
     length = 0
     provider = output_model = "system"
     async with asyncio.timeout(timeout):
-        stream = gateway.stream_chat(messages, model=model, user_id=user_id)
+        options = {"output_tokens": output_tokens} if output_tokens is not None else {}
+        stream = gateway.stream_chat(messages, model=model, user_id=user_id, **options)
         async with aclosing(stream) as tokens:
             async for token in tokens:
                 content = token["content"]
@@ -111,15 +137,8 @@ class RagService:
                 raise ValueError("Document unavailable.")
             request = request.model_copy(update={"document_id": scope})
 
-        # 2. Persist user message
-        current_message = await blocking_io(message_repository.create_message,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            role="user",
-            content=request.query
-        )
-
-        # 3. Retrieve relevant chunks
+        turn_id = request.request_id or uuid.uuid4()
+        # Retrieve evidence before saving either message in the turn.
         yield {"type": "progress", "stage": "searching"}
         t_search_start = time.perf_counter()
         
@@ -130,9 +149,8 @@ class RagService:
                 message_repository.list_messages_for_conversation, conversation_id, user_id, latest=10,
             )
             retrieval_query = next((
-                message["content"] for message in reversed(history)
-                if message["role"] == "user" and message["id"] != current_message["id"]
-                and not query_router.is_language_followup(message["content"])
+                question for question in reversed(_answered_questions(history))
+                if not query_router.is_language_followup(question)
             ), request.query)
         query_analysis = query_router.analyze(retrieval_query)
         
@@ -154,18 +172,18 @@ class RagService:
         except EvidenceUnavailable:
             logger.warning("rag.retrieval_failed reason=evidence_unavailable elapsed_ms=%d",
                            round((time.perf_counter() - t_search_start) * 1000))
-            evidence = []
-            fallback = "Verified document evidence is temporarily unavailable."
+            yield {"type": "error", "code": "evidence_unavailable", "error": "Verified document evidence is temporarily unavailable."}
+            return
 
         if not evidence:
             if query_analysis.page_numbers and fallback.startswith("I couldn't"):
                 pages = ", ".join(str(page) for page in query_analysis.page_numbers)
                 fallback = f"I couldn't find indexed content for page {pages} in this document."
-            await blocking_io(message_repository.create_message,
+            await blocking_io(message_repository.persist_verified_answer,
                 user_id=user_id, conversation_id=conversation_id,
-                role="assistant", content=fallback, provider="system", model="system",
+                turn_id=turn_id, question=request.query, content=fallback,
+                provider="system", model="system", citations=[],
             )
-            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
             yield {"type": "chunk", "content": fallback}
             return
 
@@ -246,19 +264,9 @@ class RagService:
                 message_repository.list_messages_for_conversation, conversation_id, user_id, latest=10,
             )
         
-        # Update conversation timestamp and optionally the title if this is the first message
-        if len(history) == 1:
-            title = request.query[:40] + "..." if len(request.query) > 40 else request.query
-            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id, title=title)
-        else:
-            await blocking_io(conversation_repository.update_conversation_timestamp_and_title, conversation_id, user_id)
-
         messages = [{"role": "system", "content": system_prompt}]
         # Historical assistant output can include legacy unverified evidence.
-        prior_questions = [
-            message["content"] for message in history
-            if message["role"] == "user" and message["id"] != current_message["id"]
-        ]
+        prior_questions = _answered_questions(history)
         if prior_questions:
             messages.append({"role": "user", "content": json.dumps({
                 "prior_questions_for_reference_only": [question[:600] for question in prior_questions[-4:]],
@@ -270,36 +278,37 @@ class RagService:
             "role": "user",
             "content": json.dumps(question, ensure_ascii=False, separators=(",", ":")),
         })
+        output_tokens = None
         if settings.embedding_provider == "bge":
             # Keep representative pages under the same conservative reservation as the gateway.
             # Include room for the one possible citation repair instruction.
-            tokens = settings.provider_free_budgets.get(f"groq/{QUALIFIED_GROQ_MODEL}", {}).get("tokens_per_minute", 0)
-            input_limit = min(settings.generation_input_bytes, tokens - settings.generation_output_tokens)
+            tokens = groq_minute_token_budget(QUALIFIED_GROQ_MODEL)
+            output_tokens = min(settings.generation_output_tokens, {"low": 512, "medium": 896, "high": 1536}[request.answer_depth])
+            input_limit = min(settings.generation_input_bytes, tokens - output_tokens)
             for snippet in snippets:
                 snippet["excerpt"] = snippet["excerpt"][:460]
             for _ in range(len(snippets) + 1):
                 messages[-1]["content"] = json.dumps(question, ensure_ascii=False, separators=(",", ":"))
-                estimated = sum(len(message["content"].encode()) for message in messages) + 384
+                estimated = groq_prompt_bound(messages) + 256
                 if estimated <= input_limit or not snippets:
                     break
                 chunk_map.pop(snippets.pop()["source"])
             if not snippets:
-                yield {"type": "error", "error": "This request exceeds the available inference budget."}
+                yield {"type": "error", "code": "generation_input_too_large",
+                       "error": _GENERATION_ERRORS["generation_input_too_large"]}
                 return
 
         # Buffer a bounded answer until its citations and persistence are verified.
         yield {"type": "progress", "stage": "generating"}
         generation_started = time.perf_counter()
-        provider = model = "system"
-        answer, labels, failure = "", [], None
-        retry_after = 0
         try:
-            draft, provider, model = await _collect_draft(messages, settings.chat_deadline_seconds, user_id=user_id)
+            draft, provider, model = await _collect_draft(
+                messages, settings.chat_deadline_seconds, user_id=user_id, output_tokens=output_tokens,
+            )
             answer, labels, failure = _validate_draft(draft, chunk_map)
         except Exception as error:
-            failure = generation_failure_reason(error)
-            if isinstance(error, GenerationFailure):
-                retry_after = error.retry_after
+            yield _generation_error(error)
+            return
 
         yield {"type": "progress", "stage": "verifying"}
         verified = await _revalidate_evidence(chunk_map, user_id)
@@ -321,7 +330,7 @@ class RagService:
                 try:
                     draft, provider, model = await _collect_draft(
                         repair_messages, min(remaining, settings.generation_repair_timeout_seconds),
-                        user_id=user_id, model=model,
+                        user_id=user_id, model=model, output_tokens=output_tokens,
                     )
                     answer, labels, repair_failure = _validate_draft(draft, chunk_map)
                     verified = await _revalidate_evidence(chunk_map, user_id)
@@ -332,30 +341,12 @@ class RagService:
                     else:
                         logger.warning("rag.regeneration_failed reason=%s", repair_failure)
                 except Exception as error:
-                    logger.warning("rag.regeneration_failed reason=%s", generation_failure_reason(error))
-                    verified = await _revalidate_evidence(chunk_map, user_id)
-                    if len(verified) != len(chunk_map):
-                        failure = "evidence_revalidation_failed"
+                    yield _generation_error(error)
+                    return
 
         if failure:
             logger.warning("rag.answer_failed reason=%s elapsed_ms=%d", failure,
                            round((time.perf_counter() - generation_started) * 1000))
-            if failure in {"inference_authorization_required", "inference_authorization_unavailable"}:
-                message = ("Review and allow Groq inference in External inference settings to start chat."
-                           if failure == "inference_authorization_required"
-                           else "Inference authorization could not be checked. Try again shortly.")
-                yield {"type": "error", "error": message}
-                return
-            if failure in {"provider_rate_limit", "provider_admission_denied", "provider_timeout"}:
-                if retry_after:
-                    delay = f"{retry_after} seconds" if retry_after <= 60 else f"{(retry_after + 59) // 60} minutes"
-                    message = f"Chat is rate limited. Try sending your question again in about {delay}."
-                elif failure == "provider_timeout":
-                    message = "Answer generation timed out. Send your question again or try a narrower question."
-                else:
-                    message = "Chat is busy. Wait a moment before sending your question again."
-                yield {"type": "error", "error": message}
-                return
             provider = model = "system"
             if verified and failure in _REPAIRABLE:
                 label, (result, _) = next(iter(verified.items()))
@@ -369,12 +360,9 @@ class RagService:
                     answer += f"\n\n{fence}\n{preview}\n{fence}"
                 labels = [label]
             else:
-                answer = (
-                    "I could not verify an answer. Please retry after the document evidence is available."
-                    if failure == "evidence_revalidation_failed" else
-                    "I could not verify an answer. Generation is temporarily unavailable. Please retry."
-                )
-                labels = []
+                yield {"type": "error", "code": failure,
+                       "error": "I could not verify an answer. Please try again."}
+                return
         elif not labels:
             provider = model = "system"
 
@@ -390,7 +378,7 @@ class RagService:
                 "filename": result.document_title,
             })
         await blocking_io(message_repository.persist_verified_answer,
-            user_id=user_id, conversation_id=conversation_id, content=answer,
+            user_id=user_id, conversation_id=conversation_id, content=answer, turn_id=turn_id, question=request.query,
             provider=provider, model=model, citations=citations,
         )
         logger.info("rag.answer_ready result=%s elapsed_ms=%d", failure or ("generated" if labels else "abstained"),

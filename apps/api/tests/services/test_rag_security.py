@@ -60,7 +60,6 @@ async def _stream_one_chunk(content: str) -> AsyncGenerator[dict, None]:
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 @patch("app.services.rag_service.chunk_repository")
-@patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.gateway")
@@ -68,7 +67,6 @@ async def test_citation_injection_rejected(
     mock_gateway,
     mock_retrieval,
     mock_message_repo,
-    mock_convo_repo,
     mock_chunk_repo,
     svc: RagService,
 ):
@@ -82,8 +80,6 @@ async def test_citation_injection_rejected(
     real_chunk_id = uuid.uuid4()
     fake_chunk_id = uuid.uuid4()  # attacker / hallucinated chunk
 
-    mock_convo_repo.get_conversation_by_id.return_value = {"id": str(conversation_id)}
-    mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response(
         [_make_search_result(real_chunk_id, document_id)]
@@ -124,7 +120,6 @@ async def test_citation_injection_rejected(
 # 2. Conversation ownership — another user's conversation is rejected
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-@patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.gateway")
@@ -132,7 +127,6 @@ async def test_unauthorized_conversation_raises(
     mock_gateway,
     mock_retrieval,
     mock_message_repo,
-    mock_convo_repo,
     svc: RagService,
 ):
     """
@@ -144,7 +138,6 @@ async def test_unauthorized_conversation_raises(
 
     # Simulate repository returning None (conversation exists but owned by
     # a different user — the repo filters by user_id).
-    mock_convo_repo.get_conversation_by_id.return_value = None
 
     request = RagRequest(query="hack", document_id=uuid.uuid4())
 
@@ -213,91 +206,78 @@ async def test_groq_4xx_no_gemini_fallback():
 # 4. Grounded answering — empty retrieval results -> no-information prompt
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-@pytest.mark.parametrize("retry_after,admitted,expected_attempts", [("1", True, 2), ("1", False, 1), ("30", True, 1)])
-async def test_bge_groq_rate_limit_retries_only_with_short_delay_and_new_reservation(
-    monkeypatch, retry_after, admitted, expected_attempts,
-):
+@pytest.mark.parametrize("retry_after", ["1", "30"])
+async def test_bge_groq_rate_limit_releases_tokens_without_retry(monkeypatch, retry_after):
     import asyncio
-
     import httpx
-
-    groq = pytest.importorskip("groq")
     from app.ai import gateway as gateway_module
 
+    groq = pytest.importorskip("groq")
     model = gateway_module.QUALIFIED_GROQ_MODEL
     monkeypatch.setattr(gateway_module.settings, "embedding_provider", "bge")
     monkeypatch.setattr(gateway_module.settings, "provider_free_budgets", {
         f"groq/{model}": {"tokens_per_minute": 6400},
     })
-    reserve = MagicMock()
-    if not admitted:
-        reserve.side_effect = [None, gateway_module.QuotaDenied(30)]
+    reserve = MagicMock(return_value="receipt")
+    settle = MagicMock()
     monkeypatch.setattr(gateway_module, "reserve_provider", reserve)
-    sleep = AsyncMock()
-    monkeypatch.setattr(gateway_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(gateway_module, "settle_provider", settle)
+    monkeypatch.setattr(gateway_module, "permits_inference", MagicMock(return_value=True))
     gw = gateway_module.AIGateway()
     gw.groq_client = MagicMock()
     gw._groq_client_loop = asyncio.get_running_loop()
-    permission = MagicMock(return_value=True)
-    monkeypatch.setattr(gateway_module, "permits_inference", permission)
     response = httpx.Response(429, headers={"Retry-After": retry_after}, request=httpx.Request(
         "POST", "https://api.groq.com/openai/v1/chat/completions",
     ))
     create = gw.groq_client.chat.completions.with_streaming_response.create
     create.return_value.__aenter__.side_effect = groq.RateLimitError(
-        "Private provider error detail", response=response, body={},
+        "Private provider error detail", response=response, body={"code": "rate_limit_exceeded"},
     )
 
     with pytest.raises(groq.RateLimitError):
-        async for _ in gw._stream_groq(
-            [{"role": "user", "content": "Synthetic fixture"}], model=model, user_id="test-owner",
-        ):
-            pass
-
-    assert create.call_count == expected_attempts
-    assert reserve.call_count == (2 if retry_after == "1" else 1)
-    assert all(call.kwargs == {"user_id": "test-owner"} for call in reserve.call_args_list)
-    assert permission.call_count == expected_attempts
-    if retry_after == "1":
-        sleep.assert_awaited_once_with(1)
-    else:
-        sleep.assert_not_called()
+        [item async for item in gw._stream_groq(
+            [{"role": "user", "content": "Synthetic fixture"}], model=model, user_id="test-owner", output_tokens=896,
+        )]
+    create.assert_called_once()
+    assert create.call_args.kwargs["max_completion_tokens"] == 896
+    reserve.assert_called_once_with("groq", model, 993, user_id="test-owner")
+    settle.assert_called_once_with("receipt", 0, rejected=True)
 
 
 @pytest.mark.asyncio
-async def test_revocation_during_retry_prevents_second_groq_dispatch(monkeypatch):
+@pytest.mark.parametrize("revoked_during_reservation", [False, True])
+async def test_consent_denial_never_charges_a_dispatch(monkeypatch, revoked_during_reservation):
     import asyncio
-    import httpx
-    groq = pytest.importorskip("groq")
     from app.ai import gateway as gateway_module
 
     model = gateway_module.QUALIFIED_GROQ_MODEL
     monkeypatch.setattr(gateway_module.settings, "embedding_provider", "bge")
-    monkeypatch.setattr(gateway_module.settings, "provider_free_budgets", {
-        f"groq/{model}": {"tokens_per_minute": 6400},
-    })
-    monkeypatch.setattr(gateway_module, "reserve_provider", MagicMock())
-    monkeypatch.setattr(gateway_module, "permits_inference", MagicMock(side_effect=[True, False]))
-    monkeypatch.setattr(gateway_module.asyncio, "sleep", AsyncMock())
-    gateway = gateway_module.AIGateway()
-    gateway.groq_client = MagicMock()
-    gateway._groq_client_loop = asyncio.get_running_loop()
-    create = gateway.groq_client.chat.completions.with_streaming_response.create
-    create.return_value.__aenter__.side_effect = groq.RateLimitError(
-        "Synthetic throttle", body={}, response=httpx.Response(429, headers={"Retry-After": "1"},
-            request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")),
-    )
-    with pytest.raises(gateway_module.GenerationFailure, match="Generation is temporarily unavailable") as error:
-        [item async for item in gateway._stream_groq(
+    monkeypatch.setattr(gateway_module.settings, "provider_free_budgets", {f"groq/{model}": {"tokens_per_minute": 6400}})
+    reserve = MagicMock(return_value="receipt")
+    settle = MagicMock()
+    monkeypatch.setattr(gateway_module, "reserve_provider", reserve)
+    monkeypatch.setattr(gateway_module, "settle_provider", settle)
+    monkeypatch.setattr(gateway_module, "permits_inference",
+                        MagicMock(side_effect=[True, False] if revoked_during_reservation else [False]))
+    gw = gateway_module.AIGateway()
+    gw.groq_client = MagicMock()
+    gw._groq_client_loop = asyncio.get_running_loop()
+    with pytest.raises(gateway_module.GenerationFailure) as failure:
+        [item async for item in gw._stream_groq(
             [{"role": "user", "content": "Synthetic fixture"}], model=model, user_id="test-owner",
         )]
-    assert error.value.reason == "inference_authorization_required"
-    create.assert_called_once()
+    assert failure.value.reason == "inference_authorization_required"
+    if revoked_during_reservation:
+        reserve.assert_called_once()
+        settle.assert_called_once_with("receipt", 0, dispatched=False)
+    else:
+        reserve.assert_not_called()
+        settle.assert_not_called()
+    gw.groq_client.chat.completions.with_streaming_response.create.assert_not_called()
 
 
 @pytest.mark.parametrize("dependency_failure", [False, True])
 @pytest.mark.asyncio
-@patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.gateway")
@@ -305,13 +285,11 @@ async def test_no_verified_evidence_does_not_call_gateway(
     mock_gateway,
     mock_retrieval,
     mock_message_repo,
-    mock_convo_repo,
     svc: RagService,
     dependency_failure,
 ):
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
-    mock_message_repo.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_retrieval.search.return_value = _make_search_response([])
     if dependency_failure:
         mock_retrieval.search.side_effect = EvidenceUnavailable("private dependency detail")
@@ -325,24 +303,33 @@ async def test_no_verified_evidence_does_not_call_gateway(
         "Verified document evidence is temporarily unavailable." if dependency_failure
         else "I couldn't find verified evidence in the provided documents."
     )
-    assert events == [{"type": "progress", "stage": "searching"}, {"type": "chunk", "content": expected}]
+    assert events[0] == {"type": "progress", "stage": "searching"}
+    if dependency_failure:
+        assert events[1] == {"type": "error", "code": "evidence_unavailable", "error": expected}
+        mock_message_repo.persist_verified_answer.assert_not_called()
+    else:
+        assert events[1] == {"type": "chunk", "content": expected}
+        mock_message_repo.persist_verified_answer.assert_called_once()
     mock_gateway.stream_chat.assert_not_called()
-    mock_message_repo.persist_verified_answer.assert_not_called()
 
 
 @pytest.mark.asyncio
 @patch("app.services.rag_service.chunk_repository")
-@patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.gateway")
+@pytest.mark.parametrize("reason,message", [
+    ("provider_rate_limit", "Groq is rate limiting chat."),
+    ("application_quota", "The application's chat capacity for this minute was reached."),
+    ("application_daily_limit", "The application's daily chat budget was reached."),
+    ("provider_daily_limit", "Groq's daily chat limit was reached."),
+])
 async def test_rate_limit_event_is_actionable_and_not_saved_as_answer(
-    mock_gateway, mock_retrieval, mock_messages, mock_conversations, mock_chunks, svc,
+    mock_gateway, mock_retrieval, mock_messages, mock_chunks, svc, reason, message,
 ):
     from app.ai.gateway import GenerationFailure
 
     user_id, conversation_id, document_id, chunk_id = (uuid.uuid4() for _ in range(4))
-    mock_messages.create_message.return_value = {"id": str(uuid.uuid4())}
     mock_messages.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response([_make_search_result(chunk_id, document_id)])
     mock_chunks.get_chunks_by_ids.return_value = [{
@@ -351,7 +338,7 @@ async def test_rate_limit_event_is_actionable_and_not_saved_as_answer(
     }]
 
     async def throttled(_messages, **kwargs):
-        raise GenerationFailure("provider_rate_limit", retry_after=25)
+        raise GenerationFailure(reason, retry_after=25)
         yield
 
     mock_gateway.stream_chat = throttled
@@ -361,14 +348,14 @@ async def test_rate_limit_event_is_actionable_and_not_saved_as_answer(
     )]
 
     assert events[-1] == {
-        "type": "error", "error": "Chat is rate limited. Try sending your question again in about 25 seconds.",
+        "type": "error", "error": message, "code": reason, "retry_after": 25,
     }
     assert not any(event["type"] in {"chunk", "citations"} for event in events)
     mock_messages.persist_verified_answer.assert_not_called()
+    mock_messages.create_message.assert_not_called()
 
 
 @pytest.mark.asyncio
-@patch("app.services.rag_service.conversation_repository")
 @patch("app.services.rag_service.message_repository")
 @patch("app.services.rag_service.retrieval_service")
 @patch("app.services.rag_service.gateway")
@@ -376,7 +363,6 @@ async def test_streaming_failure_no_assistant_message(
     mock_gateway,
     mock_retrieval,
     mock_message_repo,
-    mock_convo_repo,
     svc: RagService,
 ):
     """
@@ -385,11 +371,6 @@ async def test_streaming_failure_no_assistant_message(
     """
     user_id = str(uuid.uuid4())
     conversation_id = uuid.uuid4()
-    msg_id = str(uuid.uuid4())
-    mock_convo_repo.get_conversation_by_id.return_value = {"id": str(conversation_id)}
-    # First call (user message) succeeds; if create_message is called a
-    # second time for the assistant message that would be the bug.
-    mock_message_repo.create_message.return_value = {"id": msg_id}
     mock_message_repo.list_messages_for_conversation.return_value = []
     mock_retrieval.search.return_value = _make_search_response([_make_search_result(uuid.uuid4(), uuid.uuid4())])
 
@@ -407,15 +388,7 @@ async def test_streaming_failure_no_assistant_message(
             user_id, conversation_id, request, {"id": str(conversation_id), "user_id": user_id}
         )]
 
-    # The error chunk is yielded (system error message)
-    assert any("could not verify an answer" in c.get("content", "") for c in chunks), (
-        "Service should yield an error indicator"
-    )
-    # create_message must have been called only ONCE (for the user message);
-    # the assistant message must NOT be persisted on failure.
-    assert mock_message_repo.create_message.call_count == 1, (
-        "Assistant message must NOT be persisted when streaming fails"
-    )
-    assert mock_message_repo.persist_verified_answer.call_args.kwargs["provider"] == "system"
-    assert "partial..." not in mock_message_repo.persist_verified_answer.call_args.kwargs["content"]
-    assert mock_message_repo.persist_verified_answer.call_args.kwargs["citations"] == []
+    assert chunks[-1]["code"] == "provider_unavailable"
+    assert not any(chunk["type"] in {"chunk", "citations"} for chunk in chunks)
+    mock_message_repo.create_message.assert_not_called()
+    mock_message_repo.persist_verified_answer.assert_not_called()
